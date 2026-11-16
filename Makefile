@@ -55,7 +55,8 @@ build:
 
 install: build
 	@mkdir -p "$(HOME)/.local/bin"
-	@cp $(TARGET_DIR)/$(BIN_NAME) "$(HOME)/.local/bin/$(BIN_NAME)"
+	@cp $(TARGET_DIR)/$(BIN_NAME) "$(HOME)/.local/bin/$(BIN_NAME).tmp"
+	@mv -f "$(HOME)/.local/bin/$(BIN_NAME).tmp" "$(HOME)/.local/bin/$(BIN_NAME)"
 	@echo "target dir: ~/.local/bin"
 	@echo "smd installed successfully"
 
