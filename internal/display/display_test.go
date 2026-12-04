@@ -24,7 +24,8 @@ func withFakeHome(t *testing.T, home string) {
 
 // fixture names all three keys, so every field comes from the file.
 const fixture = `{
-  "patterns": ["~/.claude/skills/*/SKILL.md", "~/.agents/skills/*/SKILL.md"],
+  "deactivate": {"patterns": ["~/.claude/skills/*/SKILL.md", "~/.agents/skills/*/SKILL.md"]},
+  "remove": {"patterns": ["~/.claude/skills/old-skill"]},
   "debounce": "250ms",
   "rescan_interval": "30m"
 }
@@ -194,8 +195,9 @@ func TestShowFromTheFile(t *testing.T) {
 		config.FileName, len(fixture)) +
 		"LOG      ~/.local/state/skill-model-deactivator/smd.log   (23 KiB)\n" +
 		"\n" +
-		"patterns          ~/.claude/skills/*/SKILL.md\n" +
+		"deactivate        ~/.claude/skills/*/SKILL.md\n" +
 		"                  ~/.agents/skills/*/SKILL.md\n" +
+		"remove            ~/.claude/skills/old-skill\n" +
 		"debounce          250ms\n" +
 		"rescan_interval   30m\n"
 	if got := out.String(); got != want {
@@ -218,7 +220,8 @@ func TestShowMarksDefaults(t *testing.T) {
 	printed := out.String()
 
 	labels := []string{
-		"patterns          (empty)\n",
+		"deactivate        (empty)\n",
+		"remove            (empty)\n",
 		"debounce          250ms (default)\n",
 		"rescan_interval   30m (default)\n",
 	}
@@ -266,7 +269,7 @@ func TestShowJSON(t *testing.T) {
 		t.Fatalf("ShowJSON() output does not unmarshal: %v", err)
 	}
 	for _, key := range []string{"config_path", "config_exists", "config_valid", "log_path",
-		"patterns", "debounce", "rescan_interval"} {
+		"deactivate", "remove", "debounce", "rescan_interval"} {
 		if _, ok := decoded[key]; !ok {
 			t.Errorf("ShowJSON() has no key %q: %s", key, raw)
 		}
@@ -278,7 +281,7 @@ func TestShowJSON(t *testing.T) {
 		t.Errorf("config_path = %v, want %v", got, want)
 	}
 
-	for _, field := range []string{"patterns", "debounce", "rescan_interval"} {
+	for _, field := range []string{"deactivate", "remove", "debounce", "rescan_interval"} {
 		value, ok := decoded[field].(map[string]any)
 		if !ok {
 			t.Fatalf("%s is not an object: %v", field, decoded[field])
@@ -312,14 +315,16 @@ func TestShowJSONWithDefaults(t *testing.T) {
 	if decoded["config_exists"] != false {
 		t.Errorf("config_exists = %v, want false", decoded["config_exists"])
 	}
-	for _, field := range []string{"patterns", "debounce", "rescan_interval"} {
+	for _, field := range []string{"deactivate", "remove", "debounce", "rescan_interval"} {
 		if got := decoded[field].(map[string]any)["source"]; got != config.SourceDefault {
 			t.Errorf("%s.source = %v, want %q", field, got, config.SourceDefault)
 		}
 	}
-	patterns, ok := decoded["patterns"].(map[string]any)["value"]
-	if !ok || patterns != nil {
-		t.Errorf("patterns.value = %v, want a null value with no default", decoded["patterns"])
+	// An empty list stays a list, so a script that reads the value tests one shape.
+	for _, field := range []string{"deactivate", "remove"} {
+		if got, ok := decoded[field].(map[string]any)["value"].([]any); !ok || len(got) != 0 {
+			t.Errorf("%s.value = %v, want an empty array", field, decoded[field])
+		}
 	}
 }
 
@@ -347,7 +352,7 @@ func TestDuration(t *testing.T) {
 func TestShowInvalidConfig(t *testing.T) {
 	home := t.TempDir()
 	withFakeHome(t, home)
-	loaded := loadFrom(t, home, `{"paterns": ["~/a/SKILL.md"]}`)
+	loaded := loadFrom(t, home, `{"deactivate": {"paterns": ["~/a/SKILL.md"]}}`)
 
 	var out bytes.Buffer
 	if err := Show(&out, Report{Loaded: loaded, LogPath: filepath.Join(home, "smd.log")}); err != nil {
@@ -359,7 +364,7 @@ func TestShowInvalidConfig(t *testing.T) {
 	if !strings.Contains(lines[0], "(exists,") || !strings.Contains(lines[0], "invalid:") {
 		t.Errorf("CONFIG line = %q, want an invalid status", lines[0])
 	}
-	if !strings.Contains(printed, "patterns          (empty)\n") {
+	if !strings.Contains(printed, "deactivate        (empty)\n") {
 		t.Errorf("Show() did not report the empty pattern list:\n%s", printed)
 	}
 }

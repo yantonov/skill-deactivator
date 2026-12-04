@@ -17,7 +17,8 @@ import (
 // clean files still prints three lines.
 const (
 	okConfigParses    = "config parses"
-	okPatternsYield   = "patterns yield files"
+	okPatternsYield   = "deactivate patterns yield files"
+	okRemoveYield     = "remove patterns yield directories"
 	okFrontmatterRead = "frontmatter parses in all matched files"
 )
 
@@ -42,7 +43,12 @@ func runConfigValidate(stdout, stderr io.Writer, jsonOutput, strict bool) int {
 		return 1
 	}
 
-	resolved, err := match.Resolve(loaded.Config.Patterns)
+	resolved, err := match.Resolve(loaded.Config.Deactivate)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", appName, err)
+		return 1
+	}
+	directories, err := match.ResolveDirs(loaded.Config.Remove)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", appName, err)
 		return 1
@@ -51,9 +57,11 @@ func runConfigValidate(stdout, stderr io.Writer, jsonOutput, strict bool) int {
 	report := display.ValidateReport{
 		Loaded:   loaded,
 		LogPath:  logPath,
-		Patterns: len(loaded.Config.Patterns),
+		Patterns: len(loaded.Config.Deactivate),
 		Files:    len(resolved.Files),
-		Findings: config.Validate(loaded, validateFindings(loaded, resolved)),
+		Removals: len(loaded.Config.Remove),
+		Dirs:     len(directories.Dirs),
+		Findings: config.Validate(loaded, validateFindings(loaded, resolved, directories)),
 		Strict:   strict,
 		NoConfig: !loaded.Exists,
 	}
@@ -77,18 +85,21 @@ func runConfigValidate(stdout, stderr io.Writer, jsonOutput, strict bool) int {
 	return report.ExitCode()
 }
 
-func validateFindings(loaded config.Loaded, resolved match.Result) []config.Finding {
+func validateFindings(loaded config.Loaded, resolved match.Result, directories match.DirResult) []config.Finding {
 	var findings []config.Finding
 
 	if loaded.Exists && !hasLevel(loaded.Findings, config.LevelFail) {
 		findings = append(findings, config.Finding{Level: config.LevelOK, Message: okConfigParses})
 	}
-	if len(loaded.Config.Patterns) > 0 && !hasStale(resolved.Findings) {
+	if len(loaded.Config.Deactivate) > 0 && !hasStale(resolved.Findings) {
 		findings = append(findings, config.Finding{Level: config.LevelOK, Message: okPatternsYield})
 	}
+	if len(loaded.Config.Remove) > 0 && !hasRemoveWarning(directories.Findings) {
+		findings = append(findings, config.Finding{Level: config.LevelOK, Message: okRemoveYield})
+	}
 
-	parsed := make([]match.Pattern, 0, len(loaded.Config.Patterns))
-	for _, raw := range loaded.Config.Patterns {
+	parsed := make([]match.Pattern, 0, len(loaded.Config.Deactivate))
+	for _, raw := range loaded.Config.Deactivate {
 		pattern, err := match.Parse(raw)
 		if err != nil {
 			// Resolve already returned this error.
@@ -106,6 +117,7 @@ func validateFindings(loaded config.Loaded, resolved match.Result) []config.Find
 	}
 
 	findings = append(findings, resolved.Findings...)
+	findings = append(findings, directories.Findings...)
 
 	// The third ok line prints with the other two and before the per-file warnings.
 	fileFindings, frontmatterOK := frontmatterFindings(resolved.Files)
@@ -219,4 +231,11 @@ func hasStale(findings []config.Finding) bool {
 		}
 	}
 	return false
+}
+
+// hasRemoveWarning reports whether any removal entry could not be acted on, so the aggregate
+// ok line only prints for a list the next pass can work with. An entry that names nothing is
+// not such a warning: the directory is gone, which is what the entry asks for.
+func hasRemoveWarning(findings []config.Finding) bool {
+	return len(findings) > 0
 }

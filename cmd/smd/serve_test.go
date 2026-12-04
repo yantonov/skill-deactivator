@@ -27,7 +27,7 @@ const disableLine = "disable-model-invocation: true\n"
 func serveHome(t *testing.T) string {
 	t.Helper()
 	home := newHome(t)
-	writeConfig(t, home, `{"patterns": ["~/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`)
 	return home
 }
 
@@ -36,7 +36,7 @@ func serveHome(t *testing.T) string {
 func daemonHome(t *testing.T) string {
 	t.Helper()
 	home := newHome(t)
-	writeConfig(t, home, `{"patterns": ["~/skills/*/SKILL.md"], "debounce": "20ms"}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}, "debounce": "20ms"}`)
 	return home
 }
 
@@ -183,7 +183,7 @@ func TestServeRunsTheStartupPassBeforeTheWatcher(t *testing.T) {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
 	// The startup line and the pass lines come from the pass at startup, not from an event.
-	for _, want := range []string{"INFO  config=~/.skill-model-deactivator.json",
+	for _, want := range []string{"INFO  config=~/.skill-deactivator.json",
 		"reconcile started", "reconcile finished", "serving"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
@@ -254,7 +254,7 @@ func TestServeKeepsTheStartupPatterns(t *testing.T) {
 	waitUntilWatching(t, kept, canonical("kept"))
 
 	// The edited config reaches only the startup pattern of the kept skill.
-	writeConfig(t, home, `{"patterns": ["~/skills/kept/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/kept/SKILL.md"]}}`)
 	// A daemon that re-read the config would skip the dropped file; one that keeps the startup
 	// patterns patches it.
 	if err := os.WriteFile(dropped, []byte("---\nname: dropped\n---\n"), 0o644); err != nil {
@@ -301,7 +301,7 @@ func TestServeNeverReadsTheConfigAgain(t *testing.T) {
 	waitUntilWatching(t, path, canonical)
 
 	// A config that would match nothing, if it were read again.
-	writeConfig(t, home, `{"patterns": ["~/nothing/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/nothing/*/SKILL.md"]}}`)
 	if err := os.WriteFile(path, []byte("---\nname: kibana\n---\n"), 0o644); err != nil {
 		t.Fatalf("reset the skill file: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestServeOnceDryRunPlansAnInsertAndWritesNothing(t *testing.T) {
 				t.Errorf("stdout does not contain %q:\n%s", want, stdout)
 			}
 			if got := summaryOf(t, stdout); !strings.HasPrefix(got,
-				"INFO  watched=1 changed=1 wrote=0 skipped=0 failed=0  reconcile finished duration=") {
+				"INFO  watched=1 changed=1 wrote=0 skipped=0 failed=0 removed=0  reconcile finished duration=") {
 				t.Errorf("summary line = %q, want watched 1, changed 1, wrote 0", got)
 			}
 
@@ -456,7 +456,7 @@ func TestServeOnceAddsExactlyOneLine(t *testing.T) {
 		t.Errorf("stdout does not contain %q:\n%s", want, stdout)
 	}
 	if got := summaryOf(t, stdout); !strings.HasPrefix(got,
-		"INFO  watched=1 changed=1 wrote=1 skipped=0 failed=0  reconcile finished duration=") {
+		"INFO  watched=1 changed=1 wrote=1 skipped=0 failed=0 removed=0  reconcile finished duration=") {
 		t.Errorf("summary line = %q, want wrote 1", got)
 	}
 
@@ -615,7 +615,7 @@ func TestServeOnceOnACanonicalTreePrintsNoPatch(t *testing.T) {
 		strings.Contains(stdout, "WARN") {
 		t.Errorf("the pass reported a patch, an error, or a warning:\n%s", stdout)
 	}
-	if want := "INFO  watched=3 changed=0 wrote=0 skipped=0 failed=0  reconcile finished duration="; !strings.HasPrefix(lines[len(lines)-1], want) {
+	if want := "INFO  watched=3 changed=0 wrote=0 skipped=0 failed=0 removed=0  reconcile finished duration="; !strings.HasPrefix(lines[len(lines)-1], want) {
 		t.Errorf("summary line = %q, want %q", lines[len(lines)-1], want)
 	}
 
@@ -754,7 +754,7 @@ func TestServeOnceWarnsOnFrontmatterThatDoesNotParse(t *testing.T) {
 
 func TestServeOnceWarnsOnAStalePattern(t *testing.T) {
 	home := serveHome(t)
-	writeConfig(t, home, `{"patterns": ["~/skills/*/SKILL.md", "~/skills/gone-*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md", "~/skills/gone-*/SKILL.md"]}}`)
 	writeSkillFile(t, home, "skills/kibana/SKILL.md", "---\nname: kibana\n---\n")
 
 	stdout, stderr, code := runCLI(t, "serve", "--once", "--dry-run")
@@ -997,7 +997,7 @@ func TestServeOnceExitsOneWhenTheConfigCannotBeRead(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	// A directory at the config path makes the read fail with something other than "does not
 	// exist", which is the one load error.
-	if err := os.Mkdir(filepath.Join(home, ".skill-model-deactivator.json"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(home, ".skill-deactivator.json"), 0o755); err != nil {
 		t.Fatalf("create the config directory: %v", err)
 	}
 
@@ -1028,7 +1028,7 @@ func TestServeHelpDropsTheTemporaryState(t *testing.T) {
 		"--dry-run   Run one dry pass, report the planned changes, write nothing, and exit.",
 		"Without a flag, serve reconciles once at start and then keeps the matched files in sync.",
 		"--dry-run without --once runs one dry pass and exits: it does not start the watch loop.",
-		"~/.skill-model-deactivator.json",
+		"~/.skill-deactivator.json",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("serve help does not contain %q:\n%s", want, stdout)
@@ -1170,7 +1170,7 @@ func TestServeNeverLogsToStderr(t *testing.T) {
 func TestValidateNeverPrintsAFindingOnStdout(t *testing.T) {
 	home := newHome(t)
 	writeSkillFile(t, home, "skills/kibana/SKILL.md", "---\nname: kibana\n---\n")
-	writeConfig(t, home, `{"patterns": ["~/skills/*/SKILL.md", "~/skills/gone-*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md", "~/skills/gone-*/SKILL.md"]}}`)
 
 	stdout, stderr, code := runCLI(t, "config", "validate")
 	if code != 0 {
@@ -1231,7 +1231,7 @@ func TestServeLogsTheLifecycleLines(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"INFO  config=~/.skill-model-deactivator.json log=" + display.Tilde(
+		"INFO  config=~/.skill-deactivator.json log=" + display.Tilde(
 			filepath.Join(stateDirOf(t, home), "smd.log")),
 		"reconcile started",
 	} {
@@ -1268,8 +1268,8 @@ func TestServeRefusesAnUnusableConfig(t *testing.T) {
 		config string // "" writes no config file
 		want   string
 	}{
-		{"no config file", "", "patterns"},
-		{"empty patterns", `{"patterns": []}`, "patterns is empty"},
+		{"no config file", "", "no pattern"},
+		{"empty patterns", `{"deactivate": {"patterns": []}}`, "name no pattern"},
 		{"unknown key", `{"paterns": ["~/skills/*/SKILL.md"]}`, "unknown key"},
 		{"not JSON", `not json`, "not valid JSON"},
 	}
@@ -1323,7 +1323,7 @@ func TestServeRefusalIsAppendedToTheExistingLog(t *testing.T) {
 	if err := os.WriteFile(path, []byte("the previous run\n"), 0o644); err != nil {
 		t.Fatalf("seed the log: %v", err)
 	}
-	writeConfig(t, home, `{"patterns": []}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": []}}`)
 
 	stdout, stderr, code := runCLI(t, "serve", "--once")
 	if code != 1 {
@@ -1332,7 +1332,7 @@ func TestServeRefusalIsAppendedToTheExistingLog(t *testing.T) {
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty: the refusal belongs on stderr and in the file", stdout)
 	}
-	if !strings.Contains(stderr, "patterns is empty") {
+	if !strings.Contains(stderr, "name no pattern") {
 		t.Errorf("stderr = %q, want the reason", stderr)
 	}
 
@@ -1344,7 +1344,7 @@ func TestServeRefusalIsAppendedToTheExistingLog(t *testing.T) {
 	if !strings.Contains(last, "ERROR") || !strings.Contains(last, "refused to start") {
 		t.Errorf("the last log line = %q, want an error line recording the refusal", last)
 	}
-	if !strings.Contains(last, "reason=\"patterns is empty: list the files to keep in sync\"") {
+	if !strings.Contains(last, "reason=\"deactivate and remove name no pattern: nothing would be matched\"") {
 		t.Errorf("the last log line = %q, want it to carry the reason", last)
 	}
 }

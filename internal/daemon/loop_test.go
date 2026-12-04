@@ -275,7 +275,7 @@ func TestTheRescanPicksUpAChangeWhileTheWatcherIsSilent(t *testing.T) {
 	writeFile(t, path, canonical)
 
 	cfg := config.Config{
-		Patterns:       []string{filepath.ToSlash(filepath.Join(home, "skills", "*", "SKILL.md"))},
+		Deactivate:     []string{filepath.ToSlash(filepath.Join(home, "skills", "*", "SKILL.md"))},
 		Debounce:       20 * time.Millisecond,
 		RescanInterval: 50 * time.Millisecond,
 	}

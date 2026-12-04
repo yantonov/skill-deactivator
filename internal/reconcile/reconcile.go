@@ -56,6 +56,12 @@ type Options struct {
 	// Write applies one plan. Nil is report-only, so a caller that forgets the writer cannot
 	// write by accident.
 	Write func(path string, plan frontmatter.Plan) error
+
+	// ConfigPath, LogPath, and StateDir are the paths a removal must never reach: the config
+	// the pass reads and the directory the log is written to. An empty field is not guarded.
+	ConfigPath string
+	LogPath    string
+	StateDir   string
 }
 
 // Plan is the decision for one file, returned as data so a caller can assert without parsing
@@ -67,9 +73,10 @@ type Plan struct {
 }
 
 // Summary is what one pass did. Watched counts the resolved files, so a file the pass skipped
-// as a temp file is still watched.
+// as a temp file is still watched. Removed counts the directories the removal phase deleted.
 type Summary struct {
 	Watched, Changed, Wrote, Skipped, Failed int
+	Removed, RemoveSkipped, RemoveFailed     int
 	Duration                                 time.Duration
 }
 
@@ -81,7 +88,12 @@ func Pass(cfg config.Config, opts Options) (Summary, []Plan, error) {
 	logger := opts.logger()
 	plans := make([]Plan, 0)
 
-	resolved, err := match.Resolve(cfg.Patterns)
+	// Removals run first, so a directory this pass deletes is never patched and then deleted.
+	// A removal that fails is a log line and a counter, like a per-file failure.
+	summary := Summary{}
+	removePass(cfg, opts, &summary)
+
+	resolved, err := match.Resolve(cfg.Deactivate)
 	if err != nil {
 		// No summary line: the counts would read as a pass that did nothing wrong.
 		return Summary{}, plans, err
@@ -91,7 +103,7 @@ func Pass(cfg config.Config, opts Options) (Summary, []Plan, error) {
 		logFinding(logger, finding)
 	}
 
-	summary := Summary{Watched: len(resolved.Files)}
+	summary.Watched = len(resolved.Files)
 	for _, path := range resolved.Files {
 		if strings.HasSuffix(filepath.Base(path), tmpSuffix) {
 			continue
@@ -110,7 +122,8 @@ func Pass(cfg config.Config, opts Options) (Summary, []Plan, error) {
 		kv("changed", strconv.Itoa(summary.Changed)),
 		kv("wrote", strconv.Itoa(summary.Wrote)),
 		kv("skipped", strconv.Itoa(summary.Skipped)),
-		kv("failed", strconv.Itoa(summary.Failed)))
+		kv("failed", strconv.Itoa(summary.Failed)),
+		kv("removed", strconv.Itoa(summary.Removed)))
 	return summary, plans, nil
 }
 
@@ -209,6 +222,10 @@ func actionText(action frontmatter.Action) string {
 		return "none"
 	}
 }
+
+// actionRemoved labels a removal line. It is not a frontmatter action: the removal phase
+// writes nothing and reads no frontmatter.
+const actionRemoved = "removed"
 
 // logFinding logs a fail finding as an error: every failure is an error line.
 func logFinding(logger Logger, finding config.Finding) {

@@ -24,7 +24,7 @@ func newHome(t *testing.T) string {
 
 func writeConfig(t *testing.T, home, content string) string {
 	t.Helper()
-	path := filepath.Join(home, ".skill-model-deactivator.json")
+	path := filepath.Join(home, ".skill-deactivator.json")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write the config fixture: %v", err)
 	}
@@ -49,7 +49,7 @@ func validateHome(t *testing.T, home string, args ...string) (stdout, stderr str
 func TestConfigValidateOnACleanTree(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md", ".agents/skills/bl/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md"]}}`)
 
 	stdout, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -59,12 +59,12 @@ func TestConfigValidateOnACleanTree(t *testing.T) {
 		t.Errorf("stdout = %q, want empty: a finding never goes to stdout", stdout)
 	}
 	for _, want := range []string{
-		"config       ~/.skill-model-deactivator.json (exists,",
+		"config       ~/.skill-deactivator.json (exists,",
 		"valid JSON)",
-		"patterns     1 pattern, 2 files",
+		"deactivate   1 pattern, 2 files",
 		"log          ",
 		"ok           config parses",
-		"ok           patterns yield files",
+		"ok           deactivate patterns yield files",
 		"ok           frontmatter parses in all matched files",
 		"0 warnings, 0 failures",
 	} {
@@ -119,7 +119,7 @@ func TestConfigValidateFrontmatterFindings(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			home := newHome(t)
 			writeSkillFile(t, home, skill, test.content)
-			writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md"]}`)
+			writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md"]}}`)
 
 			_, stderr, code := validateHome(t, home)
 			if code != 0 {
@@ -147,7 +147,7 @@ func TestConfigValidateCleanTreePrintsOneOkLinePerCategory(t *testing.T) {
 		writeSkillFile(t, home, fmt.Sprintf(".agents/skills/s%d/SKILL.md", i),
 			"---\nname: s\ndisable-model-invocation: true\n---\nbody\n")
 	}
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -162,7 +162,7 @@ func TestConfigValidateOkLinesComeBeforePerFileWarnings(t *testing.T) {
 	home := newHome(t)
 	writeSkillFile(t, home, ".agents/skills/noname/SKILL.md",
 		"---\ndescription: x\ndisable-model-invocation: true\n---\n")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -185,7 +185,7 @@ func TestConfigValidateCanonicalFileHasNoWarn(t *testing.T) {
 	home := newHome(t)
 	writeSkillFile(t, home, ".agents/skills/kibana/SKILL.md",
 		"---\nname: kibana\ndisable-model-invocation: true\n---\nbody\n")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -202,7 +202,7 @@ func TestConfigValidateCanonicalFileHasNoWarn(t *testing.T) {
 func TestConfigValidateStalePatternIsAWarn(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/stale-skill-*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/stale-skill-*/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -223,7 +223,7 @@ func TestConfigValidateStalePatternIsAWarn(t *testing.T) {
 func TestConfigValidateStrictTurnsAWarnIntoExitOne(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/stale-skill-*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/stale-skill-*/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home, "--strict")
 	if code != 1 {
@@ -241,7 +241,7 @@ func TestConfigValidateStrictTurnsAWarnIntoExitOne(t *testing.T) {
 func TestConfigValidateMissingWatchRoot(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md", "~/absent/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md", "~/absent/*/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -255,7 +255,7 @@ func TestConfigValidateMissingWatchRoot(t *testing.T) {
 func TestConfigValidateMissingWatchRootIsReportedOnce(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, "other/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/absent/*/SKILL.md", "~/absent/**/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/absent/*/SKILL.md", "~/absent/**/SKILL.md"]}}`)
 
 	_, stderr, _ := validateHome(t, home)
 	if got := strings.Count(stderr, "watch root"); got != 1 {
@@ -267,7 +267,7 @@ func TestConfigValidateBackslashPattern(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
 	// The backslash is escaped in the JSON, so the config holds the characters the user typed.
-	writeConfig(t, home, `{"patterns": ["~\\.agents\\skills\\*\\SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~\\.agents\\skills\\*\\SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if filepath.Separator == '\\' {
@@ -294,7 +294,7 @@ func TestConfigValidateBackslashPattern(t *testing.T) {
 func TestConfigValidateUnbalancedBracketIsAFail(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/[a-/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/[a-/SKILL.md"]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 1 {
@@ -315,7 +315,7 @@ func TestConfigValidateNoConfigPrintsAnExample(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1 with no config file", code)
 	}
-	if !strings.Contains(stdout, "No config file at ~/.skill-model-deactivator.json") {
+	if !strings.Contains(stdout, "No config file at ~/.skill-deactivator.json") {
 		t.Errorf("stdout does not name the missing config path:\n%s", stdout)
 	}
 	// The example must paste as valid JSON with the required key and one concrete skill path, so
@@ -328,8 +328,8 @@ func TestConfigValidateNoConfigPrintsAnExample(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout[start:]), &decoded); err != nil {
 		t.Fatalf("the example config does not parse: %v\n%s", err, stdout)
 	}
-	if _, ok := decoded["patterns"]; !ok {
-		t.Errorf("the example config has no %q key:\n%s", "patterns", stdout)
+	if _, ok := decoded["deactivate"]; !ok {
+		t.Errorf("the example config has no %q key:\n%s", "deactivate", stdout)
 	}
 	if !strings.Contains(stdout, "skills/foo-bar/SKILL.md") {
 		t.Errorf("the example config names no skill:\n%s", stdout)
@@ -342,7 +342,7 @@ func TestConfigValidateNoConfigPrintsAnExample(t *testing.T) {
 func TestConfigValidateJSON(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md", "~/absent/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md", "~/absent/*/SKILL.md"]}}`)
 
 	stdout, stderr, code := validateHome(t, home, "--json")
 	if code != 0 {
@@ -396,7 +396,7 @@ func TestConfigValidateJSON(t *testing.T) {
 func TestConfigValidateJSONExitCodeFollowsStrict(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/absent/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/absent/*/SKILL.md"]}}`)
 
 	stdout, _, code := validateHome(t, home, "--json", "--strict")
 	if code != 1 {
@@ -415,7 +415,7 @@ func TestConfigValidateWritesNothing(t *testing.T) {
 	writeSkillFile(t, home, ".agents/skills/noname/SKILL.md",
 		"---\ndescription: a skill\ndisable-model-invocation: true\n---\n")
 	writeSkillFile(t, home, ".agents/skills/absent/SKILL.md", "---\nname: absent\n---\n")
-	writeConfig(t, home, `{"patterns": ["~/.agents/skills/*/SKILL.md", "~/absent/*/SKILL.md", "~/.agents/skills/[a-/SKILL.md"], "bogus": 1}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/.agents/skills/*/SKILL.md", "~/absent/*/SKILL.md", "~/.agents/skills/[a-/SKILL.md"]}, "bogus": 1}`)
 
 	before := snapshot(t, home)
 
@@ -492,11 +492,11 @@ func TestConfigValidateFileCount(t *testing.T) {
 	// A plain path, a glob, and a link spelling the same file twice, so the count shows the
 	// dedupe, plus a second file reached by **.
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md", ".agents/skills/synced/uuid/bl/SKILL.md")
-	writeConfig(t, home, `{"patterns": [
+	writeConfig(t, home, `{"deactivate": {"patterns": [
 		"~/.agents/skills/kibana/SKILL.md",
 		"~/.agents/skills/*/SKILL.md",
 		"~/.agents/skills/**/SKILL.md"
-	]}`)
+	]}}`)
 
 	_, stderr, code := validateHome(t, home)
 	if code != 0 {
@@ -527,7 +527,7 @@ func TestConfigValidateReportsAJunkConfigAsAFail(t *testing.T) {
 func TestValidateFindingOrderIsStable(t *testing.T) {
 	home := newHome(t)
 	writeTree(t, home, ".agents/skills/kibana/SKILL.md")
-	writeConfig(t, home, `{"patterns": ["~/absent/*/SKILL.md", "~/.agents/skills/[a-/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/absent/*/SKILL.md", "~/.agents/skills/[a-/SKILL.md"]}}`)
 
 	first, _, _ := validateHome(t, home)
 	second, _, _ := validateHome(t, home)

@@ -44,14 +44,14 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{
 			"config flag is rejected",
 			[]string{"config", "show", "--config", "x"},
-			`smd: unknown flag "--config": the config path is always ~/.skill-model-deactivator.json`,
+			`smd: unknown flag "--config": the config path is always ~/.skill-deactivator.json`,
 		},
 		{"lines without a value", []string{"log", "--lines"}, "flag needs an argument: -lines"},
 		{"lines zero", []string{"log", "--lines", "0"}, `invalid value "0" for flag -lines: must be a number greater than 0`},
 		{"lines negative", []string{"log", "--lines", "-1"}, `invalid value "-1" for flag -lines: must be a number greater than 0`},
 		{"lines not a number", []string{"log", "--lines", "x"}, `invalid value "x" for flag -lines: must be a number greater than 0`},
-		{"config flag before the command", []string{"--config", "x", "serve"}, `smd: unknown flag "--config": the config path is always ~/.skill-model-deactivator.json`},
-		{"config flag if set to an empty value", []string{"serve", "--config="}, `smd: unknown flag "--config": the config path is always ~/.skill-model-deactivator.json`},
+		{"config flag before the command", []string{"--config", "x", "serve"}, `smd: unknown flag "--config": the config path is always ~/.skill-deactivator.json`},
+		{"config flag if set to an empty value", []string{"serve", "--config="}, `smd: unknown flag "--config": the config path is always ~/.skill-deactivator.json`},
 		{"strict is not a log flag", []string{"log", "--strict"}, "flag provided but not defined: -strict"},
 		{"json is not a serve flag", []string{"serve", "--json"}, "flag provided but not defined: -json"},
 		{"help takes no flags", []string{"help", "--json"}, "flag provided but not defined: -json"},
@@ -88,8 +88,8 @@ func TestHelp(t *testing.T) {
 	}
 
 	want := []string{
-		"smd - keep skill frontmatter in sync with a declared list of patterns\n",
-		"CONFIG   ~/.skill-model-deactivator.json   (missing)\n",
+		"smd - keep skill frontmatter in sync, and delete the skill directories you name\n",
+		"CONFIG   ~/.skill-deactivator.json   (missing)\n",
 		"LOG      " + display.Tilde(filepath.Join(stateDirOf(t, home), platform.LogFileName)) + "   (missing)\n",
 		"COMMANDS\n",
 		"  config show       Show the effective config and both paths.\n",
@@ -107,7 +107,7 @@ func TestHelp(t *testing.T) {
 		"  --lines N   Number of log lines to print (log). Default 10.\n",
 		"  --follow    Keep printing new log lines (log).\n",
 		"  --all       Print the whole log, including the rotated file (log).\n",
-		"The config path is always ~/.skill-model-deactivator.json. There is no --config flag.\n",
+		"The config path is always ~/.skill-deactivator.json. There is no --config flag.\n",
 	}
 	for _, line := range want {
 		if !strings.Contains(stdout, line) {
@@ -156,7 +156,7 @@ func TestBareInvocationPrintsHelp(t *testing.T) {
 // both computed from what is on disk.
 func TestHelpReportsBothStatuses(t *testing.T) {
 	home := newHome(t)
-	content := `{"patterns": ["~/skills/*/SKILL.md"]}`
+	content := `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`
 	writeConfig(t, home, content)
 
 	stateDir := stateDirOf(t, home)
@@ -173,7 +173,7 @@ func TestHelpReportsBothStatuses(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		fmt.Sprintf("CONFIG   ~/.skill-model-deactivator.json   (exists, %d bytes, valid)\n", len(content)),
+		fmt.Sprintf("CONFIG   ~/.skill-deactivator.json   (exists, %d bytes, valid)\n", len(content)),
 		"LOG      " + display.Tilde(filepath.Join(stateDir, platform.LogFileName)) + "   (4 KiB)\n",
 	} {
 		if !strings.Contains(stdout, want) {
@@ -199,7 +199,7 @@ func TestHelpInvalidConfigStatus(t *testing.T) {
 // TestNeitherCommandWrites: no byte changes and no temp file appears.
 func TestNeitherCommandWrites(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"patterns": ["~/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`)
 
 	stateDir := stateDirOf(t, home)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
@@ -248,8 +248,9 @@ func TestConfigShow(t *testing.T) {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
 
-	for _, want := range []string{"CONFIG   ~/.skill-model-deactivator.json", "LOG      ",
-		"patterns          (empty)",
+	for _, want := range []string{"CONFIG   ~/.skill-deactivator.json", "LOG      ",
+		"deactivate        (empty)",
+		"remove            (empty)",
 		"debounce          250ms (default)", "rescan_interval   30m (default)"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("config show output does not contain %q:\n%s", want, stdout)
@@ -262,8 +263,8 @@ func TestConfigShowWithAValidFile(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	path := filepath.Join(home, ".skill-model-deactivator.json")
-	content := `{"patterns": ["~/skills/*/SKILL.md"], "debounce": "1s", "rescan_interval": "0"}`
+	path := filepath.Join(home, ".skill-deactivator.json")
+	content := `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}, "debounce": "1s", "rescan_interval": "0"}`
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write the config fixture: %v", err)
 	}
@@ -277,8 +278,9 @@ func TestConfigShowWithAValidFile(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		fmt.Sprintf("CONFIG   ~/.skill-model-deactivator.json   (exists, %d bytes, valid JSON)\n", len(content)),
-		"patterns          ~/skills/*/SKILL.md\n",
+		fmt.Sprintf("CONFIG   ~/.skill-deactivator.json   (exists, %d bytes, valid JSON)\n", len(content)),
+		"deactivate        ~/skills/*/SKILL.md\n",
+		"remove            (empty)\n",
 		"debounce          1s\n",
 		"rescan_interval   0s\n",
 	} {
@@ -296,7 +298,7 @@ func TestConfigShowExitsZeroOnAnInvalidConfig(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	path := filepath.Join(home, ".skill-model-deactivator.json")
+	path := filepath.Join(home, ".skill-deactivator.json")
 	if err := os.WriteFile(path, []byte(`not json`), 0o600); err != nil {
 		t.Fatalf("write the config fixture: %v", err)
 	}
@@ -335,14 +337,16 @@ func TestConfigShowJSON(t *testing.T) {
 		t.Fatalf("config show --json output does not unmarshal: %v", err)
 	}
 	for _, key := range []string{"config_path", "config_exists", "config_valid", "log_path",
-		"patterns", "debounce", "rescan_interval"} {
+		"deactivate", "remove", "debounce", "rescan_interval"} {
 		if _, ok := decoded[key]; !ok {
 			t.Errorf("config show --json has no key %q: %s", key, stdout)
 		}
 	}
-	patterns, ok := decoded["patterns"].(map[string]any)["value"]
-	if !ok || patterns != nil {
-		t.Errorf("patterns.value = %v, want null with no default", decoded["patterns"])
+	for _, field := range []string{"deactivate", "remove"} {
+		list, ok := decoded[field].(map[string]any)["value"].([]any)
+		if !ok || len(list) != 0 {
+			t.Errorf("%s.value = %v, want an empty array with no default", field, decoded[field])
+		}
 	}
 }
 
@@ -353,7 +357,8 @@ func TestConfigShowOnThisMachine(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if !strings.Contains(stdout, "CONFIG") || !strings.Contains(stdout, "LOG") ||
-		!strings.Contains(stdout, "patterns") || !strings.Contains(stdout, "debounce") ||
+		!strings.Contains(stdout, "deactivate") || !strings.Contains(stdout, "remove") ||
+		!strings.Contains(stdout, "debounce") ||
 		!strings.Contains(stdout, "rescan_interval") {
 		t.Errorf("config show output is missing a path or a field:\n%s", stdout)
 	}

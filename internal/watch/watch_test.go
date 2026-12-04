@@ -59,8 +59,8 @@ func newHome(t *testing.T) string {
 // skillsConfig is one glob that reaches one skill level under skills.
 func skillsConfig(home string) config.Config {
 	return config.Config{
-		Patterns: []string{filepath.Join(home, "skills", "*", "SKILL.md")},
-		Debounce: debounce,
+		Deactivate: []string{filepath.Join(home, "skills", "*", "SKILL.md")},
+		Debounce:   debounce,
 	}
 }
 
@@ -250,8 +250,8 @@ func TestThreeRapidWritesGiveOneTrigger(t *testing.T) {
 func TestDoubleStarPatternWatchesANestedDirectory(t *testing.T) {
 	home := newHome(t)
 	cfg := config.Config{
-		Patterns: []string{filepath.Join(home, "skills", "**", "SKILL.md")},
-		Debounce: debounce,
+		Deactivate: []string{filepath.Join(home, "skills", "**", "SKILL.md")},
+		Debounce:   debounce,
 	}
 
 	// Build the tree before the watcher starts, so the walk is what covers the depth.
@@ -347,7 +347,7 @@ func TestTargetsDedupesRootsAndDerivesNames(t *testing.T) {
 		filepath.Join(home, "other", "prefix-*.md"),
 	}
 
-	roots, names, err := targets(patterns)
+	roots, names, err := targets(patterns, nil)
 	if err != nil {
 		t.Fatalf("targets() error = %v", err)
 	}
@@ -390,6 +390,63 @@ func TestAcceptUsesThePatternFileName(t *testing.T) {
 	for _, c := range cases {
 		if got := w.accept(c.base); got != c.want {
 			t.Errorf("accept(%q) = %v, want %v", c.base, got, c.want)
+		}
+	}
+}
+
+// TestTargetsCoversARemovalDirectory: a removal names a directory the tool deletes, so the
+// watcher must see it come back. The root is the parent, the accepted name is the directory's
+// own name, and SKILL.md is accepted too, because a re-synced directory usually appears before
+// the file inside it.
+func TestTargetsCoversARemovalDirectory(t *testing.T) {
+	home := newHome(t)
+	remove := []string{filepath.Join(home, "skills", "gone") + string(filepath.Separator)}
+
+	roots, names, err := targets(nil, remove)
+	if err != nil {
+		t.Fatalf("targets() error = %v", err)
+	}
+
+	wantRoot := filepath.Join(home, "skills")
+	if len(roots) != 1 || roots[0] != wantRoot {
+		t.Errorf("roots = %v, want %q", roots, wantRoot)
+	}
+	for _, want := range []string{"gone", reconcile.GuardFileName} {
+		found := false
+		for _, name := range names {
+			if name == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("names = %v, want it to accept %q", names, want)
+		}
+	}
+}
+
+// TestTargetsKeepsAFileWatched: a removal does not replace a deactivate pattern, so a config
+// with both keeps the file name its own patterns need.
+func TestTargetsKeepsBothKindsOfName(t *testing.T) {
+	home := newHome(t)
+	deactivate := []string{filepath.Join(home, "skills", "*", "SKILL.md")}
+	remove := []string{filepath.Join(home, "old", "gone")}
+
+	roots, names, err := targets(deactivate, remove)
+	if err != nil {
+		t.Fatalf("targets() error = %v", err)
+	}
+	if len(roots) != 2 {
+		t.Errorf("roots = %v, want the deactivate root and the removal parent", roots)
+	}
+	for _, want := range []string{"SKILL.md", "gone"} {
+		found := false
+		for _, name := range names {
+			if name == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("names = %v, want it to accept %q", names, want)
 		}
 	}
 }

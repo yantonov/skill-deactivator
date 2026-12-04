@@ -22,26 +22,35 @@ A manual edit of this key is unreliable:
 
 A background daemon that:
 
-1. Reads a config with one thing: a list of file patterns (for example
-   `~/.agents/skills/foo-bar/SKILL.md`).
-2. Scans the files that match the patterns, including subdirectories.
+1. Reads a config that holds two lists. `deactivate` names file patterns, for example
+   `~/.agents/skills/foo-bar/SKILL.md`. `remove` names skill directories, for example
+   `~/.claude/skills/foo-bar-old`.
+2. Scans the files that match the `deactivate` patterns, including subdirectories, and lstat
+   each directory that `remove` names.
 3. Makes the frontmatter of each matched file agree with the config: every matched skill gets
-   `disable-model-invocation: true`. The tool never deletes the key. A skill that no pattern
-   matches is never read.
-4. Repeats this work when a file changes, when a file appears, and when a file disappears.
+   `disable-model-invocation: true`. A skill that no pattern matches is never read. It never
+   deletes that key, because a file that leaves `deactivate` is not a file to enable.
+4. Deletes each directory that `remove` names, with everything inside it, but only when that
+   directory holds a `SKILL.md`. `remove` is the only way the tool deletes anything.
+5. Repeats this work when a file changes, when a file appears, and when a file disappears.
    The watcher is the mechanism. A periodic rescan runs as a safeguard for the case where
    the watcher is not working.
-5. Runs on Windows, Linux, and macOS.
+6. Runs on Windows, Linux, and macOS.
 
-Result: one file declares which skills must not be auto-invoked, and the files on disk
-follow that declaration with no manual edit.
+Result: one file declares which skills must not be auto-invoked and which skill directories
+must not exist, and the files on disk follow that declaration with no manual edit.
 
 ## 3. Non-goals
 
 - Editing the skill body, the description, or any key other than
   `disable-model-invocation`.
 - Removing `disable-model-invocation` from a file. The tool adds and normalises it and never
-  deletes it (§7.3). Enabling a skill is a manual edit.
+  deletes it (§7.3). Enabling a skill is a manual edit. Deleting a skill is a different act,
+  and it has its own list (§7.5).
+- Deleting a directory that holds no `SKILL.md`. The file inside the directory is the one
+  fact that distinguishes a skill from a path a typo produced (§7.5).
+- Deleting anything outside the home directory, the home directory itself, a filesystem root,
+  or a directory that holds the config file or the log (§7.5).
 - Creating or repairing frontmatter. The daemon reports a `SKILL.md` without
   frontmatter and leaves it unchanged.
 - Managing the installation, the update, or the package registry of a skill.
@@ -86,11 +95,12 @@ in the skill file.
 
 | # | Question | Decision |
 |---|---|---|
-| D1 | How does the config say which skills to disable? | `patterns` is the only list. The tool disables every file it matches. There is no second list: to disable a skill, name its file or a glob that reaches it. |
-| D2 | What happens when a skill leaves `patterns`? | Nothing. The tool never opens the file again, so the line stays. It never deletes `disable-model-invocation`, because it cannot know why the path left the list. A deletion it cannot justify is worse than a line the user can delete. |
+| D1 | How does the config say which skills to disable? | `deactivate.patterns` names the files to disable. The tool disables every file it matches, and a glob is accepted. |
+| D1b | How does it say which skills to delete? | `remove.patterns` names skill directories. Deletion is a second, explicit list and never follows from a file leaving `deactivate`, so an edit to one list cannot delete anything (D2). A plain path only: a wildcard is a config failure (§5). |
+| D2 | What happens when a skill leaves `deactivate.patterns`? | Nothing. The tool never opens the file again, so the line stays. It never deletes `disable-model-invocation`, because it cannot know why the path left the list. A deletion it cannot justify is worse than a line the user can delete. To delete the skill, name its directory in `remove`. |
 | D2b | Which spelling goes in the file? | The bare `true` only. See §3.1. Every other truthy spelling is rewritten to this one. |
 | D3 | In-place edit or whole-file rewrite? | Lines inside the frontmatter region only. Every other byte stays the same, including the end-of-line style and the BOM. |
-| D4 | Where does the config live, and in what format? | One file at one constant path, `~/.skill-model-deactivator.json`, on all three operating systems. The format is JSON. Neither is configurable: no `--config` flag, no YAML, no operating-system config directory, no `XDG_CONFIG_HOME`. |
+| D4 | Where does the config live, and in what format? | One file at one constant path, `~/.skill-deactivator.json`, on all three operating systems. The format is JSON. Neither is configurable: no `--config` flag, no YAML, no operating-system config directory, no `XDG_CONFIG_HOME`. |
 | D5 | File events or polling? | File events only. A rescan runs every 30 minutes as a safeguard for the case where the watcher is not working. It is not a second mechanism competing with the watcher. |
 | D6 | Keep a backup of each edited file? | No. The edit is one line and reversible. `--dry-run` shows the planned change without writing. |
 | D7 | Install an autostart entry? | No. No unit file, no plist, no scheduled task, and no command that writes one. |
@@ -103,7 +113,7 @@ in the skill file.
 
 ## 5. Config
 
-The config is one file at one constant path: `~/.skill-model-deactivator.json`. The same path
+The config is one file at one constant path: `~/.skill-deactivator.json`. The same path
 on Windows, Linux, and macOS, so one file moves between machines and lives in a dotfiles
 repository with no operating-system variant. `~` means the user home directory: `%USERPROFILE%` on
 Windows, `$HOME` on the other systems.
@@ -117,10 +127,17 @@ file extension, and does not guess the format from the contents.
 
 ```json
 {
-  "patterns": [
-    "~/.claude/skills/foo-bar/SKILL.md",
-    "~/.agents/skills/foo-bar/SKILL.md"
-  ],
+  "deactivate": {
+    "patterns": [
+      "~/.claude/skills/foo-bar/SKILL.md",
+      "~/.agents/skills/foo-bar/SKILL.md"
+    ]
+  },
+  "remove": {
+    "patterns": [
+      "~/.claude/skills/foo-bar-old"
+    ]
+  },
   "debounce": "250ms",
   "rescan_interval": "30m"
 }
@@ -130,51 +147,71 @@ Field by field:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `patterns` | array of strings | none: the field is required | The files to keep in sync. A plain path and a glob are both accepted and equivalent in effect (see §6). `~` expands to the home directory. `*` matches one path segment, `**` matches zero or more. The user supplies this list, and a real one is usually plain paths (D13). The two paths above are an example, never an installed value. |
+| `deactivate.patterns` | array of strings | none | The files to keep in sync. A plain path and a glob are both accepted and equivalent in effect (see §6). `~` expands to the home directory. `*` matches one path segment, `**` matches zero or more. The user supplies this list, and a real one is usually plain paths (D13). The two paths above are an example, never an installed value. |
+| `remove.patterns` | array of strings | none | The skill directories to delete, with everything inside them. A plain path only: a wildcard, a brace, or a bracket is a config failure, because a mistyped glob would delete directories the user never read. A trailing separator is accepted and changes nothing. A directory is deleted only when it holds a `SKILL.md` (§7.5). |
 | `debounce` | duration | `250ms` | The window that batches file events. |
 | `rescan_interval` | duration | `30m` | The interval between rescans. `0` turns the rescan off. The rescan is a safeguard, not a working path. It exists so that a watcher which is not working cannot leave the tool silently doing nothing (§9). |
 
 A duration is a string in Go duration syntax: `250ms`, `5m`, `1h`. The unit is always
 written, so it cannot be misread. Both duration keys are optional: a missing key takes the
-default, so the file above names `patterns` only.
+default, so the file above names the two blocks only.
 
 Rules:
 
-- `patterns` has no default. The two example paths above name a placeholder skill, `foo-bar`,
+- Neither list has a default. The example paths above name a placeholder skill, `foo-bar`,
   and are never installed as-is: the tool cannot know which skills a machine has. `smd config
-  create` writes those two paths so the file is runnable, and the user replaces `foo-bar`
-  with the skills of the machine.
+  create` writes them so the file is runnable, and the user replaces `foo-bar` with the
+  skills of the machine. The placeholder removal path holds no `SKILL.md`, so a created file
+  deletes nothing.
+- Either block may be absent, so a file that only removes and a file that only disables both
+  work. Together they must name at least one pattern: `smd serve` refuses to start when both
+  are empty, and so does a config the load rejected (§11.4).
 - When the config file is missing, the tool uses the default `debounce` and `rescan_interval`
-  and reports a warning. A run still needs at least one pattern: `smd serve` refuses to start
-  with an empty `patterns` list, and so does a config the load rejected (§11.4). No command
-  creates the config file except `smd config create`, which writes the default config of
-  §11.3 and only when no file exists. `smd config validate` prints the same text for the
-  user to paste.
-- The path is always `~/.skill-model-deactivator.json`. There is no search path, no
+  and reports a warning. No command creates the config file except `smd config create`, which
+  writes the default config of §11.3 and only when no file exists. `smd config validate`
+  prints the same text for the user to paste.
+- The path is always `~/.skill-deactivator.json`. There is no search path, no
   override flag, and no merge of several files.
 - An unknown key is a config error, and the tool reports it as a `fail` finding. This
   catches a typo.
-- An empty or missing `patterns` array is a config error, and `smd serve` does not run on
-  one.
-- `patterns` is the whole decision. The tool disables a file it matches and never reads a
-  file it does not match. There is no second filter and no notion of a partial match.
+- A block with no `patterns` key, or with a value that is not an array of strings, is a
+  config error.
+- `deactivate.patterns` is the whole file decision. The tool disables a file it matches and
+  never reads a file it does not match. `remove.patterns` is the whole deletion decision, and
+  it names directories, not files.
 - To disable one skill, list its file: `~/.agents/skills/kibana/SKILL.md`. To disable a
   family, use a glob: `~/.claude/skills/kibana-*/SKILL.md`. Both forms reach the same code.
-- A pattern that matches no file is a `warn` finding in `config validate`. It is not an
-  error, so a user can prepare the config before the skill exists.
+- A removal entry with a wildcard is a config error, and the daemon does not start on one. A
+  removal is the one act the tool cannot undo, so the entry names exactly one directory.
+- To delete a skill, name its directory: `~/.claude/skills/kibana`. A trailing separator is
+  accepted. A path that is a file rather than a directory, or a directory with no `SKILL.md`,
+  is a `warn` and is never deleted. A path that is not there at all is the state the entry
+  asks for: the pass reports it once at `debug` level and never warns about it, so a rescan
+  every thirty minutes does not repeat a finished removal as a problem.
+- One path in both blocks is a config error: `remove` would delete the file `deactivate`
+  patches, and the pass would report a success that cannot hold.
+- A deactivate pattern that matches no file is a `warn` finding in `config validate`. It is
+  not an error, so a user can prepare the config before the skill exists. A removal entry that
+  names no directory is not a finding at all: the directory is gone, which is what the entry
+  asks for.
 
 ## 6. Matching
 
-A `patterns` entry is a glob, so it can be `~/.agents/skills/*/SKILL.md`. In practice a real
-config is a short list of plain paths, and both forms share one code path:
+A `deactivate.patterns` entry is a glob, so it can be `~/.agents/skills/*/SKILL.md`. In
+practice a real config is a short list of plain paths, and both forms share one code path:
 
 ```json
-"patterns": [
-  "~/.claude/skills/kibana/SKILL.md",
-  "~/.agents/skills/kibana/SKILL.md",
-  "~/.agents/skills/foo-bar/SKILL.md"
-]
+"deactivate": {
+  "patterns": [
+    "~/.claude/skills/kibana/SKILL.md",
+    "~/.agents/skills/kibana/SKILL.md",
+    "~/.agents/skills/foo-bar/SKILL.md"
+  ]
+}
 ```
+
+A `remove.patterns` entry is not a glob. It is one path, and the tool resolves it with
+`lstat`, so a symlink is matched as the link and never followed (§7.5).
 
 This matters for implementation scope. A glob is not an invitation to build a tree walker:
 resolve a pattern to a file list, cache the list, and watch the directories those files
@@ -198,6 +235,9 @@ case honest.
 - A file that does not match a pattern is never read or written, even inside a watched
   directory.
 - The tool does not follow a symlink out of the tree where the pattern matched the file.
+- A removal entry is resolved with `lstat` and deduplicated by file identity like a file, so
+  two spellings of one directory are one deletion. A trailing separator is stripped before
+  the comparison.
   It reads a symlinked `SKILL.md` through the link, and the rename replaces the link with
   a regular file at that path. A skill file is not a link in practice, and one write path
   for every file is worth more than preserving an unusual link.
@@ -282,7 +322,7 @@ explicit "not disabled". Both harnesses therefore leave the skill model-invocabl
 
 ### 7.3 Desired state and action
 
-Every file reached through `patterns` must be disabled, so there is one desired state and
+Every file reached through `deactivate.patterns` must be disabled, so there is one desired state and
 the planner has one column of actions:
 
 | Current state | Action |
@@ -294,14 +334,17 @@ the planner has one column of actions:
 | no frontmatter | warn, no action |
 
 The tool has no action that deletes the key. To enable a skill again, delete its path from
-`patterns` and then edit the file by hand.
+`deactivate.patterns` and then edit the file by hand.
 
 That asymmetry is deliberate. The tool controls one thing: a file the config still reaches.
-When a path leaves `patterns`, the tool cannot tell a skill the user no longer wants from a
-directory that moved, a config edited on another machine, a commented-out entry, or a
-pattern that stopped matching because a parent directory changed name. In each case, deleting
-the line would undo a decision the user made for a reason the tool cannot see. A stale `true`
-is visible and costs one manual edit. A silently reverted one is neither.
+When a path leaves `deactivate.patterns`, the tool cannot tell a skill the user no longer
+wants from a directory that moved, a config edited on another machine, a commented-out entry,
+or a pattern that stopped matching because a parent directory changed name. In each case,
+deleting the line would undo a decision the user made for a reason the tool cannot see. A
+stale `true` is visible and costs one manual edit. A silently reverted one is neither.
+
+Deleting the whole skill is the other act, and it is never a consequence of an edit to the
+disable list. It needs its own entry in `remove.patterns` (§7.5).
 
 ### 7.4 Examples
 
@@ -315,7 +358,8 @@ description: "Search Kibana logs."
 ---
 ```
 
-Deleted from `patterns`. The tool never opens the file, so the line stays:
+Deleted from `deactivate.patterns`. The tool never opens the file, so the line stays. Only an
+entry in `remove.patterns` deletes it (A25):
 
 ```yaml
 ---
@@ -328,6 +372,52 @@ disable-model-invocation: true
 The key always goes at the end of the region. The tool never inserts it between existing
 keys.
 
+### 7.5 Removal
+
+`remove.patterns` names skill directories to delete. The pass deletes them before it plans
+any file, so a directory that this pass deletes is never patched first.
+
+```
+for each entry in remove.patterns:            # plain paths, resolved with lstat
+    if the path is not there:                 # already removed, or not yet created
+        debug line, continue                  # the entry asks for exactly this
+    if the path is a symlink:
+        if it resolves to a directory holding SKILL.md:
+            unlink it                         # the link goes, its target stays
+        else:
+            warn, continue
+    else if it is a directory holding SKILL.md:
+        remove it and everything inside it
+    else:
+        warn, continue
+```
+
+Five rules hold this to something a user can predict:
+
+- **The path is written, not reached.** There is no glob and no brace, so the entry a reader
+  sees is the directory that goes. A wildcard is a config failure and the daemon does not
+  start.
+- **`SKILL.md` inside the directory is required.** It is the one fact that separates a skill
+  directory from a path a typo produced, such as `~/.claude/skills` or a project root. A
+  directory without it is a `warn` and stays. The same check is what keeps a directory safe
+  while an installer is still writing it: the directory appears first and the file arrives a
+  moment later, so the first pass skips and the second deletes.
+- **A symlink is unlinked, never followed.** `os.RemoveAll` on a link deletes the tree the
+  link names, so a link is removed with `os.Remove`. A link that does not resolve to a
+  `SKILL.md` is left alone with the tree it names.
+- **A fixed floor.** The tool refuses the home directory, a filesystem root, a path outside
+  the home directory, and any directory that holds the config file, the log, or the state
+  directory. Each refusal is an `ERROR` line with the word `refused` and no filesystem call.
+- **Nothing is skipped silently.** Each removal is one `warn` line, because a deletion is
+  visible work: `result=ok`, `result=would-remove` under `--dry-run`, `result=skipped` for a
+  directory that holds no `SKILL.md`, `result=failed` for an operating-system error, and
+  `result=refused` for the floor. The one exception is a directory that is already gone: it is
+  the state the entry asks for, so it is one `debug` line with `result=absent`.
+
+The removal phase has its own counters in the summary line: `removed=`, and the pass counts a
+refusal or an error in the same `failed=` total, so a pass that could not delete something
+never reads as clean.
+
 ## 8. The reconcile loop
 
 The daemon is a reconciler, not an event handler. One function does all the work. Every
@@ -337,7 +427,8 @@ one line.
 
 ```
 reconcile(config):
-  files = resolve(patterns)                    # glob, then dedupe by file identity
+  remove(config.remove)                        # first, so a deleted directory is never patched
+  files = resolve(config.deactivate)           # glob, then dedupe by file identity
   for each file:                               # every matched file must be disabled
       plan = planFrontmatter(file, disabled)   # unchanged | patched | skipped
       if plan == unchanged:
@@ -351,11 +442,15 @@ reconcile(config):
           continue
       writeFile(file, plan)                    # temp file, then rename (§10)
       report the patch
-  report patterns that matched nothing
+  report deactivate patterns that matched no file, and removal entries that named no directory
 ```
 
 The planner decides. The writer only writes. Nothing compares two full buffers, because
 the planner already knows whether it emitted a different line (§10).
+
+The removal step is not part of that plan-and-write pipeline: it reads no frontmatter, plans
+nothing, and calls no writer. It is one guarded `RemoveAll` per directory (§7.5), placed
+first so the file pass never works on a path the same pass is about to delete.
 
 The planner no longer reads the frontmatter `name` field, because nothing depends on it.
 It parses the frontmatter only to find the `disable-model-invocation` line (§7.2).
@@ -428,6 +523,11 @@ held for the life of the process.
   watcher for each new directory that a rescan finds.
 - The tool filters events to the file names that the patterns accept (`SKILL.md`) and
   batches them over `debounce`. After the window it runs one reconcile.
+- A removal entry adds its parent directory as a root and its own base name as an accepted
+  name, because an installer that re-syncs a skill recreates the directory the tool deleted.
+  `SKILL.md` is accepted as well, so the second event, the file landing inside the new
+  directory, deletes it: the first pass skips the directory as empty (§7.5) and the second
+  converges. A root outside every deactivate root is watched on its own.
 - A root that does not exist produces a warning and a retry at each rescan. If the
   nearest existing ancestor receives a create event, the tool reconciles immediately.
 - A watcher error, a queue overflow, or an event on a path that cannot be inspected
@@ -444,7 +544,8 @@ held for the life of the process.
 - The value is 30 minutes because the safeguard does not need to be fast. A skill that lags
   half an hour on a filesystem that cannot deliver events costs far less than a full pass
   every few minutes on every machine that can. Set it to `0` only when every path in
-  `patterns` is on a local filesystem and you accept that a broken watcher goes unnoticed.
+  every path in the config is on a local filesystem and you accept that a broken watcher goes
+  unnoticed.
 - A rename-over save, which VS Code and most editors perform, needs no
   special handling, because reconcile works from the file and not from an open
   descriptor.
@@ -530,7 +631,7 @@ smd help
 smd version
 ```
 
-There is no `--config` flag. The path is always `~/.skill-model-deactivator.json` (§5).
+There is no `--config` flag. The path is always `~/.skill-deactivator.json` (§5).
 
 ### 11.1 `smd config show`
 
@@ -540,18 +641,22 @@ tree, so it works when a pattern points at a directory that does not exist.
 
 ```
 $ smd config show
-CONFIG   ~/.skill-model-deactivator.json      (exists, 412 bytes, valid JSON)
+CONFIG   ~/.skill-deactivator.json      (exists, 412 bytes, valid JSON)
 LOG      ~/.local/state/skill-model-deactivator/smd.log   (23 KiB)
 
-patterns          ~/.claude/skills/foo-bar/SKILL.md
+deactivate        ~/.claude/skills/foo-bar/SKILL.md
                   ~/.agents/skills/foo-bar/SKILL.md
+remove            ~/.claude/skills/foo-bar-old
 debounce          250ms (default)
 rescan_interval   30m (default)
 ```
 
 The tool marks a value that came from a default rather than from the file with
-`(default)`. This fixture is the created file of §11.3, which holds `patterns` only, so
-both durations carry the marker.
+`(default)`. A block the file leaves out prints `(empty)`, so a reader sees that both lists
+exist even when one is unused. This fixture is the created file of §11.3, so both durations
+carry the marker. `--json` gives the same data as one object, where each block is
+`{"value": [...], "source": "file" | "default"}` and an empty list prints as `[]` rather than
+`null`, so a script tests one shape.
 
 ### 11.2 `smd config validate`
 
@@ -561,7 +666,8 @@ a CI step. Each finding prints one line and the summary prints the exit code.
 | Finding | Reported as |
 |---|---|
 | The config file exists and is valid JSON | `fail` when the file does not parse, or holds an unknown key. The message names the closest known key. |
-| The config schema | `fail` when `patterns` is missing or empty, or a duration does not parse. |
+| The config schema | `fail` when a block has no `patterns` key or a value that is not an array of strings, when both blocks name no pattern, when a removal entry has a wildcard or a backslash, when one path sits in both blocks, or when a duration does not parse. |
+| The remove list | `warn` when a removal entry names a file rather than a directory, or when the block is empty. A directory that is already gone is not a finding. |
 | Pattern syntax | `fail` when a pattern has an unbalanced bracket or brace. |
 | A pattern with a backslash | `fail`, because the matcher reads a backslash as an escape and not as a separator (§6.1). The message shows the pattern with forward slashes. |
 | Each pattern yields files | `warn` when a pattern matches nothing, `fail` with `--strict`. |
@@ -569,22 +675,29 @@ a CI step. Each finding prints one line and the summary prints the exit code.
 | Frontmatter parses | `warn` when a matched file has no frontmatter, or frontmatter that does not parse. |
 | A `name` key is missing | `warn` when a matched file has frontmatter but no `name`. |
 | Every pattern matches a file | `warn` when a pattern matches nothing, with the text `stale`. |
+| Every removal names a directory | `warn` when an entry names a file. |
 | Watch roots exist | `warn` when a root directory is missing. |
 
 ```
 $ smd config validate
-config       ~/.skill-model-deactivator.json (exists, 412 bytes, valid JSON)
-patterns     3 patterns, 78 files
+config       ~/.skill-deactivator.json (exists, 412 bytes, valid JSON)
+deactivate   3 patterns, 78 files
+remove       2 patterns, 2 directories
 log          ~/.local/state/skill-model-deactivator/smd.log (23 KiB)
 
 ok           config parses
-ok           patterns yield files
+ok           deactivate patterns yield files
+ok           remove patterns yield directories
 ok           frontmatter parses in all matched files
 warn         ~/.agents/skills/bl/SKILL.md: no name key in frontmatter
 warn         pattern "~/.agents/skills/stale-skill-*/SKILL.md" matches nothing: stale
 
 2 warnings, 0 failures
 ```
+
+`remove` prints its own count row and its own `ok` line, so a reader sees the deletion list
+as a list of its own. Validate never deletes: it stats each entry and reports what the next
+pass would do.
 
 Each finding prints a suggested change where one exists, and the tool makes none of them.
 Copy the suggestion into the file, or run `smd serve --once` to apply the frontmatter ones,
@@ -601,31 +714,46 @@ no log, and no other file.
 
 ```json
 {
-  "patterns": [
-    "~/.claude/skills/foo-bar/SKILL.md",
-    "~/.agents/skills/foo-bar/SKILL.md"
-  ]
+  "deactivate": {
+    "patterns": [
+      "~/.claude/skills/foo-bar/SKILL.md",
+      "~/.agents/skills/foo-bar/SKILL.md"
+    ]
+  },
+  "remove": {
+    "patterns": [
+      "~/.claude/skills/foo-bar-old"
+    ]
+  }
 }
 ```
 
 This is the same text `config validate` prints when the file is missing, so a user reads one
-config and not two. The patterns name two skills instead of a glob, so the file never reads
-as "disable everything": `foo-bar` is a placeholder to replace with the skills of the
-machine. `debounce` and `rescan_interval` are left out, because the defaults of §5 apply to
-a missing key and `config show` reports both as `(default)`.
+config and not two. The deactivate patterns name two skills instead of a glob, so the file
+never reads as "disable everything": `foo-bar` is a placeholder to replace with the skills of
+the machine. The removal entry names a directory that holds no `SKILL.md`, so a created file
+deletes nothing. `debounce` and `rescan_interval` are left out, because the defaults of §5
+apply to a missing key and `config show` reports both as `(default)`.
 
 The created file is a runnable config: it parses, and a pattern that matches no file is only
 a `warn` (§5), so `config validate` exits 0 on a fresh machine before any skill matches.
 
 ```
 $ smd config create
-created ~/.skill-model-deactivator.json
+created ~/.skill-deactivator.json
 
 {
-  "patterns": [
-    "~/.claude/skills/foo-bar/SKILL.md",
-    "~/.agents/skills/foo-bar/SKILL.md"
-  ]
+  "deactivate": {
+    "patterns": [
+      "~/.claude/skills/foo-bar/SKILL.md",
+      "~/.agents/skills/foo-bar/SKILL.md"
+    ]
+  },
+  "remove": {
+    "patterns": [
+      "~/.claude/skills/foo-bar-old"
+    ]
+  }
 }
 ```
 
@@ -651,9 +779,9 @@ Because the tool opens the file exactly once, no half-written config can ever re
 running process, and no parse error can appear part-way through a run.
 
 `serve` exits `0` when it stops normally or when another instance already holds the lock, and
-`1` when the config cannot be read or cannot drive a pass: an empty `patterns` list, an
-unknown key, or a file that is not JSON all give one stderr line and exit `1`, for every form
-including `--once` and `--dry-run`. A refused run takes no lock, because nothing is running. It
+`1` when the config cannot be read or cannot drive a pass: both lists empty, an unknown key, a
+wildcard removal entry, or a file that is not JSON all give one stderr line and exit `1`, for
+every form including `--once` and `--dry-run`. A refused run takes no lock, because nothing is running. It
 writes one `ERROR` line with the reason to `<state dir>/smd.log`, creating the state directory
 and the log if they are missing: a failed bootstrap is the case where the reason matters most,
 and `smd log` is where a user looks for it. A log that stops at the last run of an older
@@ -687,7 +815,7 @@ $ smd log
 
 2026-11-02T10:11:58.004Z DEBUG path=~/.agents/skills/bl/SKILL.md desired=true action=none result=noop
 2026-11-02T10:12:03.881Z INFO  path=~/.agents/skills/kibana/SKILL.md desired=true reason=absent action=inserted result=ok
-2026-11-02T10:12:04.317Z INFO  watched=78 changed=1 wrote=1 skipped=0 failed=0  reconcile finished duration=41ms
+2026-11-02T10:12:04.317Z INFO  watched=78 changed=1 wrote=1 skipped=0 failed=0 removed=0  reconcile finished duration=41ms
 ```
 
 Behaviour in the cases that matter:
@@ -708,10 +836,13 @@ The two paths are the first thing a user needs and the hardest to guess, so they
 
 ```
 $ smd help
-smd - keep skill frontmatter in sync with a declared list of patterns
+smd - keep skill frontmatter in sync, and delete the skill directories you name
 
-CONFIG   ~/.skill-model-deactivator.json      (exists, 412 bytes, valid)
+CONFIG   ~/.skill-deactivator.json      (exists, 412 bytes, valid)
 LOG      ~/.local/state/skill-model-deactivator/smd.log   (23 KiB)
+
+The config holds two lists: deactivate names files to disable, remove names skill directories
+to delete. A removal needs a SKILL.md inside the directory and happens before the file pass.
 
 COMMANDS
   config show       Show the effective config and both paths.
@@ -731,7 +862,7 @@ OPTIONS
   --follow    Keep printing new log lines (log).
   --all       Print the whole log, including the rotated file (log).
 
-The config path is always ~/.skill-model-deactivator.json. There is no --config flag.
+The config path is always ~/.skill-deactivator.json. There is no --config flag.
 ```
 
 ## 12. Daemon lifecycle
@@ -764,11 +895,16 @@ Every line carries a timestamp. No message depends on the reader knowing when it
 ### 13.1 Line format
 
 ```
-2026-11-02T10:12:04.317Z INFO  watched=78 changed=1 wrote=1 skipped=0 failed=0  reconcile finished duration=41ms
 2026-11-02T10:12:04.301Z INFO  path=~/.agents/skills/kibana/SKILL.md desired=true reason=absent action=inserted result=ok
 2026-11-02T10:12:04.302Z DEBUG path=~/.agents/skills/bl/SKILL.md desired=true action=none result=noop
+2026-11-02T10:12:04.303Z WARN  path=~/.claude/skills/foo-bar-old action=removed result=ok
+2026-11-02T10:12:04.304Z WARN  path=~/.claude/skills/foo-bar-typo action=removed result=skipped
 2026-11-02T10:12:04.305Z ERROR path=~/.agents/skills/locked/SKILL.md action=inserted result=failed error="permission denied"
+2026-11-02T10:12:04.317Z INFO  watched=78 changed=1 wrote=1 skipped=0 failed=0 removed=0  reconcile finished duration=41ms
 ```
+
+A removal is a `warn` line and not an `info` line: a deletion is visible work, and a reader
+scanning for changes should not have to look at the debug level to find one.
 
 A failed write is an `ERROR` line, one per file, in the same `key=value` shape as every
 other line. The `path` comes first so `grep ERROR | grep path=<file>` finds it, and the tool
@@ -785,13 +921,14 @@ The level field is a label for the reader. The daemon always emits every level:
 
 | Level | Events |
 |---|---|
-| `info` | Startup with the resolved config path, log path, and watched roots. Every reconcile start and finish, with the file counts and the duration. Every write, with the path, the desired state, the reason, the action, and the result. `serving`, once the watcher is live. Every shutdown. |
+| `info` | Startup with the resolved config path, log path, and watched roots. Every reconcile start, with the pattern counts of both lists, and finish, with the file counts, the removal count, and the duration. Every write, with the path, the desired state, the reason, the action, and the result. `serving`, once the watcher is live. Every shutdown. |
 | `debug` | The decision for each file, including the ones that need no change. Each watcher event, with the path and the event kind. Debounce ticks. |
-| `warn` | A pattern that matches no file. A watch root that does not exist. A matched file without frontmatter, or with frontmatter that does not parse. A value outside both the truthy and the falsy sets. |
-| `error` | One line per failed write, with the path, the action the tool tried, and the operating-system error. A lost lock. A reconcile that stops on an unexpected error. A run that refused to start, with the reason. Every failure is an `error` line and none is only a `warn`. |
+| `warn` | A pattern that matches no file. A removal entry that names no directory, or a directory without a `SKILL.md`. Every removal that happened, with its `result`, because a deletion is visible work. A watch root that does not exist. A matched file without frontmatter, or with frontmatter that does not parse. A value outside both the truthy and the falsy sets. |
+| `error` | One line per failed write or failed removal, with the path, the action the tool tried, and the operating-system error. One line per removal the floor refuses, with `result=refused`. A lost lock. A reconcile that stops on an unexpected error. A run that refused to start, with the reason. Every failure is an `error` line and none is only a `warn`. |
 
 Every write is an `info` line with its own timestamp, so the history of one file can be
-recovered with `grep path=<file>`.
+recovered with `grep path=<file>`. A removal is a `warn` line with `action=removed`, so the
+same grep finds the deletion that ended the file's history.
 
 The order of the lifecycle lines is the reading order of one run: `startup`, `reconcile
 started`, `reconcile finished`, `serving`, then one pass per trigger or rescan, and
@@ -862,8 +999,12 @@ Unit tests, table-driven:
 2. Config load. Each case is one test:
    - A valid `.json` file.
    - A YAML file at the config path, which must fail with a message that names JSON.
-   - An unknown key.
-   - `patterns` missing or empty.
+   - An unknown key, at the top level and inside a block.
+   - A block with no `patterns` key, and a value that is not an array of strings.
+   - Both blocks empty, and both blocks absent.
+   - A removal entry with a wildcard, and one with a backslash.
+   - One directory named in `deactivate` and in `remove`.
+   - A file that names only `remove`, which must load with no finding.
    - A missing file, which must give the `debounce` and `rescan_interval` defaults, an empty
      `patterns`, and a warning.
    - A valid duration.
@@ -891,7 +1032,8 @@ Unit tests, table-driven:
    - Dedupe: two `os.Stat` results for one file give `os.SameFile == true` and the file is
      processed once. Two files with equal content give `false`, so the tool processes both.
 6. Patterns are the decision: the planner marks a file matched by any pattern as `disabled`,
-   and the tool never opens a file matched by none. A skill whose frontmatter `name` differs
+   and the tool never opens a file matched by none. A removal entry that is a file, or a
+   directory holding no `SKILL.md`, is a `warn` and leaves the path on disk. A skill whose frontmatter `name` differs
    from its directory needs no special handling, because nothing reads `name`. A pattern that
    resolves to no file produces one `warn`.
 7. Value matrix from §3.1: for each of `true`, `True`, `TRUE`, `"true"`, `yes`, `on`,
@@ -914,7 +1056,25 @@ Unit tests, table-driven:
     - frontmatter that does not parse, and frontmatter with no `name`.
     - a pattern that matches no file, reported as stale.
     - a missing watch root, and a missing state directory.
-11. `log` behaviour, on a fixture file of known content:
+11. Removal, one case per test, each asserting the filesystem after the pass:
+    - A directory holding `SKILL.md` is deleted with a nested file inside it, and the summary
+      counts `removed=1`.
+    - A directory without `SKILL.md` is left in place, with a `warn` and `skipped=1`.
+    - `--dry-run` reports `would-remove`, and the tree is byte-identical afterwards.
+    - A symlink to a skill directory is unlinked and its target survives; a symlink that
+      resolves to no `SKILL.md` is left alone with its target.
+    - A refusal for the home directory, a filesystem root, a path outside the home directory,
+      and a directory holding the config, the log, or the state directory: each is one
+      `ERROR` naming `refused`, and the path survives.
+    - A removal runs before the file pass: a directory listed in both `remove` and
+      `deactivate` is deleted, not patched, and the pass plans no write for it.
+    - A trailing separator resolves to the same directory.
+    - A missing directory is not a failure, and not a warning: it is one `debug` line with
+      `result=absent`, so a rescan does not repeat a finished removal as a problem.
+12. Removals are watched: the parent of a removal entry is a root, the directory's own base
+    name is an accepted name, and `SKILL.md` is accepted too, so a re-created directory with
+    its file deletes on the second pass.
+13. `log` behaviour, on a fixture file of known content:
     - The default prints exactly the last 10 lines.
     - `--lines 1` prints one line, `--lines 10000` prints the whole file without an error.
     - `--lines 0`, `--lines -1`, and `--lines` with no value are errors.
@@ -923,23 +1083,23 @@ Unit tests, table-driven:
     - With the log file absent, the tool writes one stderr line and exits `1`, and prints
       nothing on stdout.
     - `--all` concatenates `smd.log.1` then `smd.log`, oldest first.
-12. No level filter: a debug line written by the daemon appears in the output with no
+14. No level filter: a debug line written by the daemon appears in the output with no
     configuration change and no flag. There is no code path that suppresses a line.
-13. Log destination, with two fixtures:
+15. Log destination, with two fixtures:
     - stdout points at a terminal.
     - The shell pipes stdout.
 
     Each case asserts that a log line reaches stdout, and that the same line reaches
     `<state dir>/smd.log`, so the tool writes the file whether or not stdout points at a
     terminal.
-14. Stream discipline: a log line never goes to stderr, and a `validate` finding never goes
+16. Stream discipline: a log line never goes to stderr, and a `validate` finding never goes
     to stdout. Assert both directions, so a refactor cannot quietly merge the two streams.
-15. An already-disabled file stays untouched. Snapshot the file content, its mtime, the
+17. An already-disabled file stays untouched. Snapshot the file content, its mtime, the
     directory listing, and the directory mtime. Run a pass where every matched file is in
     the desired state. Assert that all four are identical afterwards, that no `.smd-tmp`
     appeared even for an instant, and that a read-only file in the same set produces no
     `ERROR` and no `warn`.
-16. Read-only file that needs a patch, flipped from the same fixture:
+18. Read-only file that needs a patch, flipped from the same fixture:
     - Exactly one line at level `ERROR` names that path, its action, and the
       operating-system error. No `warn` reports the same failure.
     - The summary line counts the file in `failed=1` and not in `wrote=`.
@@ -949,41 +1109,42 @@ Unit tests, table-driven:
       line, which proves the run retries rather than giving up permanently.
     - `smd serve --once` reaches this result through the planner and writer in §10, and a
       second pass produces the same single `ERROR`.
-17. Rename retry, using a fixture that fails the first two renames and succeeds on the
+19. Rename retry, using a fixture that fails the first two renames and succeeds on the
     third. The tool writes the file, logs one `info` line, and logs no `ERROR`. With all
     three renames failing, the tool logs one `ERROR`, leaves the original byte-identical,
     leaves no `.smd-tmp`, and counts the file in `failed=`.
-18. Single config read. Start `serve` against a valid config, overwrite the file with one
+20. Single config read. Start `serve` against a valid config, overwrite the file with one
     that would match nothing, then force a reconcile. The pass must still use the values
     from startup, and the file must not be opened again. Then replace the file with
     unparseable bytes: the daemon keeps running and never logs a parse error.
-19. Concurrency, in two parts:
+21. Concurrency, in two parts:
     - Two triggers arrive while a pass is running. Assert one pass completes and exactly one
       follow-up pass runs, and that no pass overlaps another (a counter incremented on entry
       and decremented on exit never exceeds one).
     - With the per-file lock exercised directly, two goroutines asking for the same path
       serialise, and the second sees the result of the first.
-20. `validate` never writes. Run it against a fixture that has every finding at once and
+22. `validate` never writes. Run it against a fixture that has every finding at once and
     assert that no file on disk changed, including the config, and that no temp file is
     left behind.
 
 Integration tests on a temp directory tree. One run disables the listed skills. A second
 run writes nothing. The daemon picks up a skill directory created after start. The daemon
 follows a disabled skill that renames itself. A file deleted from the tree changes the
-report only.
+report only. One run removes a listed directory and disables the files of the others in the
+same pass, and a second run reports nothing to remove.
 
 Manual acceptance steps, one run per operating system.
 
 | # | Test |
 |---|---|
-| A1 | With no config file, `smd config validate` prints the example patterns, the file count, and the resolved config path `~/.skill-model-deactivator.json`; `smd config show` prints `patterns          (empty)`, because the example is never an installed value. `smd serve` on the same home exits 1 with one stderr line. |
+| A1 | With no config file, `smd config validate` prints the example config, the file count, and the resolved config path `~/.skill-deactivator.json`; `smd config show` prints `deactivate        (empty)` and `remove            (empty)`, because the example is never an installed value. `smd serve` on the same home exits 1 with one stderr line. |
 | A1b | A `.json` file is the only accepted format. A YAML file at the same path fails to parse, and the error names JSON as the expected format. |
 | A1c | On Windows, `smd config validate` reports a non-zero file count. A count of zero is the separator bug from §6.1, and it is the first thing to look at on a new platform. |
-| A1d | With no config file, `smd config create` writes `~/.skill-model-deactivator.json` holding the two `foo-bar` patterns and no duration, creates no state directory, and exits 0. A second run exits 1, names the path, and leaves the file byte-identical. `smd config show` then reports `debounce` and `rescan_interval` as `(default)`. |
+| A1d | With no config file, `smd config create` writes `~/.skill-deactivator.json` holding the two `foo-bar` patterns and no duration, creates no state directory, and exits 0. A second run exits 1, names the path, and leaves the file byte-identical. `smd config show` then reports `debounce` and `rescan_interval` as `(default)`. |
 | A2 | `smd serve --once --dry-run` on a real skills tree prints only the planned changes, and the tree stays unchanged. |
 | A2b | With every matched skill already in the desired state, `smd serve --once` writes no bytes. File mtimes and directory mtimes are identical before and after, and no `.smd-tmp` file appears anywhere. |
 | A3 | `smd serve --once` adds `disable-model-invocation: true` to exactly the disabled skills, and the diff shows one added line per file. |
-| A4 | After the user deletes one path from `patterns`, the reconcile leaves that file alone and restores the others to their original bytes. |
+| A4 | After the user deletes one path from `deactivate.patterns`, the reconcile leaves that file alone and restores the others to their original bytes. The file the path left is not deleted: deletion needs an entry in `remove`. |
 | A4b | The daemon rewrites a hand-written `disable-model-invocation: yes` to the bare `true` in one pass, and the diff shows one changed line. |
 | A4c | A skill listed as an exact path and a skill reached by a glob both end up disabled. The two pattern forms reach the same code. |
 | A5 | A manual edit of a matched `SKILL.md`, while the daemon runs, triggers a reconcile within 1 s and leaves the file in the desired state. |
@@ -992,7 +1153,7 @@ Manual acceptance steps, one run per operating system.
 | A9 | A read-only `SKILL.md` produces an error line and does not stop the daemon. |
 | A10 | `smd help` prints the resolved config path with its state and the resolved log path with its size, before the command list. |
 | A11 | `smd serve` writes one `info` line per change, each with a timestamp, so `grep path=<file> smd.log` returns the full history of that file in order. |
-| A12 | `smd config show` prints every field with its effective value, marks the `debounce` and `rescan_interval` defaults, prints `(empty)` for a missing `patterns`, and shows both paths. `--json` gives the same data as one object. |
+| A12 | `smd config show` prints every field with its effective value, marks the `debounce` and `rescan_interval` defaults, prints `(empty)` for a missing block, and shows both paths. `--json` gives the same data as one object, and an empty list prints as `[]`. |
 | A13 | `smd config validate` on a clean tree exits 0. Add an unknown key and it exits 1 naming the closest known key. |
 | A14 | `smd config validate` on a dirty tree exits 1, writes nothing, and no file on disk changes. |
 | A15 | `smd config validate` prints a suggested value for each repairable finding, and applies none of them. |
@@ -1002,9 +1163,14 @@ Manual acceptance steps, one run per operating system.
 | A19 | `smd serve` shows log lines on stdout and writes the same lines to `<state dir>/smd.log`. Piping `smd serve` into `grep ERROR` filters log lines with no special flags. |
 | A20 | With `2>/dev/null`, a full run still shows every log line, which proves nothing logs to stderr. With `1>/dev/null`, the file still receives every line. |
 | A21 | Make a matched `SKILL.md` read-only that already holds the desired state. `smd serve --once` reports nothing for it. Then change the config so it needs a patch. The run writes every other file, writes one `ERROR` line naming it, counts it in `failed=1`, and leaves its bytes untouched. |
-| A22 | Start `smd serve`, then delete one path from `patterns`. The daemon keeps the startup values, so that skill stays disabled. Restart it and the skill is no longer touched. |
+| A22 | Start `smd serve`, then delete one path from `deactivate.patterns`. The daemon keeps the startup values, so that skill stays disabled. Restart it and the skill is no longer touched. |
 | A23 | `smd serve` writes one `serving` line after the startup pass and before the first pass that a trigger causes, so a log that ends on that line is a daemon that is watching and has done nothing since. |
 | A24 | With a broken config, `smd serve` exits 1 with one stderr line and writes one `ERROR` line carrying the reason to `<state dir>/smd.log`. On a home that never ran the daemon it creates the state directory and the log and exits 1, and it takes no lock. |
+| A25 | `smd serve --once` deletes a directory named in `remove` that holds a `SKILL.md`, with its nested files. A directory named in `remove` that holds no `SKILL.md` stays, and one `warn` says why. |
+| A26 | `smd serve --once --dry-run` reports `action=removed result=would-remove` and leaves every named directory in place. |
+| A27 | With `~/.claude/skills` named in `remove`, the run reports `refused` and deletes nothing; `~` and `/` likewise. |
+| A28 | Delete a directory named in `remove` while the daemon runs. The installer-style re-create, a directory plus its `SKILL.md`, is deleted within about a second, on the pass the file's create event triggers. |
+| A29 | Add a wildcard to `remove`. `smd serve` exits 1 naming the wildcard, and no directory is deleted. |
 
 ## 16. Milestones
 
@@ -1013,6 +1179,7 @@ Manual acceptance steps, one run per operating system.
 | M1 | config load, matcher, frontmatter planner, `smd config show`, `smd config validate`, `smd config create`, `smd serve --once --dry-run` | the unit tests pass, and A1, A1b, A1c, A1d, A2, A2b, A12, A13, and A16 pass |
 | M2 | atomic writes, `smd serve --once`, idempotency, failure accounting | A3, A4, A14, A15, and A21 pass |
 | M3 | watchers, debounce, rescan safeguard, lock, logging to stdout and file, `smd log`, `smd help` with the two paths | A5, A6, A7, A9, A10, A11, A17, A18, A19, A20, and A22 pass |
+| M4 | the `remove` block: load checks, `ResolveDirs`, the removal pass and its floor, the watcher root for a removal entry, the two count rows and the `ok` line in validate | A25, A26, A27, A28, and A29 pass |
 
 ## 17. Closed points
 
@@ -1024,12 +1191,17 @@ not reopen them.
   and the desired state and writes it. The difference is always one line (§7.3).
   §8 shows the loop.
 - **The tool adds the key and never deletes it.** The direction is one-way by design: the
-  tool acts only on files the config still reaches, so a path leaving `patterns` ends the
-  tool's interest in that file. It cannot tell whether the user no longer wants the skill,
-  whether the directory moved, or whether the config came from another machine. An
+  tool acts only on files the config still reaches, so a path leaving `deactivate.patterns`
+  ends the tool's interest in that file. It cannot tell whether the user no longer wants the
+  skill, whether the directory moved, or whether the config came from another machine. An
   unjustified deletion would undo a decision the user made (§7.3).
+- **Deletion is a separate, explicit act.** `remove.patterns` is its own list, and no edit to
+  `deactivate.patterns` can delete anything. The list holds plain paths, not globs, and a
+  directory is deleted only when it holds a `SKILL.md`. The floor in §7.5 is fixed in code and
+  not configurable: no home directory, no filesystem root, nothing outside the home
+  directory, and nothing that holds the config, the log, or the state directory.
 - **The config lives in memory for the life of the process.** `smd serve` parses
-  `~/.skill-model-deactivator.json` once at startup and holds the parsed values in memory. It
+  `~/.skill-deactivator.json` once at startup and holds the parsed values in memory. It
   never re-reads the file, so there is no reload path: no watcher on the file, no signal
   handler, no re-parse between passes. To apply an edited config, restart the daemon.
   `smd serve --once` is the fast path for one run with new values. This is also why a
@@ -1040,14 +1212,20 @@ not reopen them.
 
 Earlier decisions, also closed:
 
-- One list decides everything: `patterns`. The tool disables a file it matches and never
-  opens a file it does not match (D1).
-- No allowlist. The only control is the explicit list of skills to disable.
+- One list decides the file work: `deactivate.patterns`. The tool disables a file it matches
+  and never opens a file it does not match (D1). `remove.patterns` decides the deletion work
+  and is never inferred from the first list (D1b).
+- No allowlist. The only control is the explicit list of skills to disable. There is no
+  "keep" list either: a skill that is in neither list is simply not touched.
+- Removal is not a mode. There is no `--remove` flag and no `smd remove` command; the only
+  way to delete is to name the directory in the config (§11).
 - No project-local patterns. The user declares each path at the user level. The tool
-  manages a project tree only when the user adds its path to `patterns`.
+  manages a project tree only when the user adds its path to `deactivate.patterns`.
+- A removal path outside the home directory is refused even when the config names it, because
+  the config may come from another machine and `~` is the one root the tool can reason about.
 - A synced or mirrored directory gets no special handling. Two separate files with equal
   content are both targets. Dedupe compares file identity, not content.
-- The tool ships no opinion about which directories to watch. The default `patterns` are an
+- The tool ships no opinion about which directories to watch. The example patterns are an
   example, and the user supplies the config. Including Pi's own `~/.pi/agent/skills`,
   Claude's `synced/` tree, or a project directory is a config decision, not an
   implementation one.

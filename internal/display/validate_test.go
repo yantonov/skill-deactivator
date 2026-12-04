@@ -20,7 +20,7 @@ func validateFixture(t *testing.T) ValidateReport {
 	return ValidateReport{
 		Loaded:   loaded,
 		LogPath:  filepath.Join(home, "smd.log"),
-		Patterns: len(loaded.Config.Patterns),
+		Patterns: len(loaded.Config.Deactivate),
 		Files:    78,
 		Findings: []config.Finding{
 			{Level: config.LevelOK, Message: "config parses"},
@@ -76,13 +76,14 @@ func TestValidateLayout(t *testing.T) {
 	printed := out.String()
 
 	lines := strings.Split(printed, "\n")
-	if len(lines) < 8 {
+	if len(lines) < 9 {
 		t.Fatalf("Validate() printed %d lines, want the header, the findings, and the summary:\n%s",
 			len(lines), printed)
 	}
 	for _, want := range []string{
-		"config       ~/.skill-model-deactivator.json (exists,",
-		"patterns     2 patterns, 78 files",
+		"config       ~/.skill-deactivator.json (exists,",
+		"deactivate   2 patterns, 78 files",
+		"remove       0 patterns, 0 directories",
 		"log          ~/smd.log (missing)",
 		"ok           config parses",
 		`warn         pattern "~/.agents/skills/stale-skill-*/SKILL.md" matches nothing: stale`,

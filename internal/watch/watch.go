@@ -117,7 +117,7 @@ type refreshRequest struct {
 // New returns an error only when fsnotify cannot start: a root that does not exist is one
 // warn and a retry at each rescan.
 func New(cfg config.Config, log reconcile.Logger) (*Watcher, error) {
-	roots, names, err := targets(cfg.Patterns)
+	roots, names, err := targets(cfg.Deactivate, cfg.Remove)
 	if err != nil {
 		return nil, err
 	}
@@ -467,9 +467,14 @@ func (w *Watcher) accept(base string) bool {
 // targets returns the watch roots and the accepted base names of the patterns, both
 // deduplicated. A root inside another root is dropped, because the walk of the outer root
 // already reaches it.
-func targets(patterns []string) (roots, names []string, err error) {
-	seenName := make(map[string]struct{}, len(patterns))
-	for _, raw := range patterns {
+//
+// A removal names a directory that the tool deletes, so three things differ from a file
+// pattern: the directory to watch is the parent, the name that matters is the directory's own
+// name, and it is a create event that has to be seen, because an installer that re-syncs a
+// skill recreates the directory the tool removed.
+func targets(deactivate, remove []string) (roots, names []string, err error) {
+	seenName := make(map[string]struct{}, len(deactivate))
+	for _, raw := range deactivate {
 		pattern, err := match.Parse(raw)
 		if err != nil {
 			return nil, nil, err
@@ -491,7 +496,42 @@ func targets(patterns []string) (roots, names []string, err error) {
 			names = append(names, name)
 		}
 	}
+
+	for _, raw := range remove {
+		pattern, err := match.Parse(trimTrailingSeparator(raw))
+		if err != nil {
+			return nil, nil, err
+		}
+		roots = addRoot(roots, absolute(filepath.Dir(pattern.Slash)))
+
+		name := lastSegment(pattern.Slash)
+		if name == "" {
+			continue
+		}
+		if _, ok := seenName[name]; !ok {
+			seenName[name] = struct{}{}
+			names = append(names, name)
+		}
+	}
+
+	// A re-synced directory usually appears before its SKILL.md does, so the file name inside
+	// it is an accepted event too: the first pass skips the directory as empty and the second,
+	// after the file lands, deletes it.
+	if len(remove) > 0 {
+		if _, ok := seenName[reconcile.GuardFileName]; !ok {
+			names = append(names, reconcile.GuardFileName)
+		}
+	}
 	return roots, names, nil
+}
+
+// trimTrailingSeparator accepts a removal path written as a directory.
+func trimTrailingSeparator(raw string) string {
+	trimmed := strings.TrimRight(raw, `/\`)
+	if trimmed == "" {
+		return raw
+	}
+	return trimmed
 }
 
 func addRoot(roots []string, root string) []string {

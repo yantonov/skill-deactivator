@@ -19,6 +19,7 @@ const staleText = "stale"
 // Both are vars so a test can count calls.
 var (
 	statFile  = os.Stat
+	lstatFile = os.Lstat
 	globFiles = doublestar.FilepathGlob
 )
 
@@ -32,6 +33,19 @@ type Pattern struct {
 
 type Result struct {
 	Files    []string // absolute, OS-native separators, deduplicated
+	Findings []config.Finding
+}
+
+// DirResult is what ResolveDirs returns: the directories a removal names. Symlinks are
+// listed here and never followed, so the caller decides to delete the link and not its
+// target.
+//
+// Gone is not a finding. A removal entry that names nothing is in the desired state already,
+// so it is counted once at debug level and never warned about on every pass.
+type DirResult struct {
+	Dirs     []string
+	Symlinks map[string]bool
+	Gone     []string
 	Findings []config.Finding
 }
 
@@ -93,6 +107,67 @@ func Resolve(patterns []string) (Result, error) {
 	}
 
 	return result, nil
+}
+
+// ResolveDirs resolves the removal patterns to directories. It returns an error only when the
+// home directory cannot be determined: a path that names nothing is in the desired state, and
+// a path that names a file is a warning.
+func ResolveDirs(patterns []string) (DirResult, error) {
+	result := DirResult{Dirs: []string{}, Symlinks: map[string]bool{}}
+	seen := make([]os.FileInfo, 0, len(patterns))
+
+	for _, raw := range patterns {
+		pattern, err := Parse(trimSeparator(raw))
+		if err != nil {
+			return DirResult{}, err
+		}
+
+		info, statErr := lstatFile(pattern.Raw)
+		if statErr != nil {
+			result.Gone = append(result.Gone, pattern.Slash)
+			continue
+		}
+		if !info.IsDir() && !isSymlink(info) {
+			result.Findings = append(result.Findings, notDirFinding(pattern))
+			continue
+		}
+		if sameFileSeen(seen, info) {
+			continue
+		}
+		seen = append(seen, info)
+		path := absolute(pattern.Raw)
+		result.Dirs = append(result.Dirs, path)
+		if isSymlink(info) {
+			result.Symlinks[path] = true
+		}
+	}
+
+	return result, nil
+}
+
+// trimSeparator accepts a trailing separator, which is how a reader writes "this is a
+// directory". The tools below treat the path as a name either way.
+func trimSeparator(raw string) string {
+	trimmed := strings.TrimRight(raw, `/\`)
+	if trimmed == "" {
+		return raw
+	}
+	return trimmed
+}
+
+func isSymlink(info os.FileInfo) bool {
+	return info.Mode()&os.ModeSymlink != 0
+}
+
+// notDirFinding is a warning and not a fail: the path may be a file the user meant to
+// deactivate, and a warning names the block that would delete it.
+func notDirFinding(pattern Pattern) config.Finding {
+	return config.Finding{
+		Level:   config.LevelWarn,
+		Subject: pattern.Slash,
+		Message: fmt.Sprintf("%s entry %q is not a directory: a removal names one directory", config.FieldRemove, pattern.Slash),
+		Suggest: "remove the entry, or move it to " + config.FieldDeactivate,
+	}
 }
 
 // IsStale reports whether finding is the warning a pattern that matched no file produces.

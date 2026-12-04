@@ -75,13 +75,14 @@ func runServe(rest []string, stdout, stderr io.Writer) int {
 		}
 		defer logger.Close()
 
-		daemon.Startup(logger, loaded.Path, logPath, watchRoots(cfg.Patterns))
-		opts := reconcile.Options{DryRun: dryRun, Logger: logger}
+		daemon.Startup(logger, loaded.Path, logPath, append(watchRoots(cfg.Deactivate), watchRoots(cfg.Remove)...))
+		opts := reconcile.Options{DryRun: dryRun, Logger: logger, ConfigPath: loaded.Path,
+			LogPath: logPath, StateDir: stateDir}
 		// A dry run gets no writer at all, not merely an unused one.
 		if !dryRun {
 			opts.Write = reconcile.Write
 		}
-		daemon.PassStart(logger, len(cfg.Patterns))
+		daemon.PassStart(logger, len(cfg.Deactivate), len(cfg.Remove))
 		pass := func() error {
 			_, _, err := reconcile.Pass(cfg, opts)
 			return err
@@ -108,9 +109,9 @@ func unusableConfig(loaded config.Loaded) string {
 		}
 		return "the config is not usable"
 	}
-	if len(loaded.Config.Patterns) == 0 {
-		return fmt.Sprintf("no %s in %s: list at least one file or glob to keep in sync",
-			config.FieldPatterns, display.Tilde(loaded.Path))
+	if loaded.Config.Empty() {
+		return fmt.Sprintf("no pattern in %s or %s in %s: list at least one file to keep in sync, or one directory to remove",
+			config.FieldDeactivate, config.FieldRemove, display.Tilde(loaded.Path))
 	}
 	return ""
 }
@@ -156,11 +157,12 @@ func runDaemon(loaded config.Loaded, stateDir string, stdout, stderr io.Writer) 
 
 	cfg := loaded.Config
 	locks := &reconcile.FileLocks{}
-	opts := reconcile.Options{Logger: logger, Write: reconcile.Write, Locks: locks}
-	roots := watchRoots(cfg.Patterns)
+	opts := reconcile.Options{Logger: logger, Write: reconcile.Write, Locks: locks,
+		ConfigPath: loaded.Path, LogPath: logPathOf(stateDir), StateDir: stateDir}
+	roots := append(watchRoots(cfg.Deactivate), watchRoots(cfg.Remove)...)
 
 	pass := func() error {
-		daemon.PassStart(logger, len(cfg.Patterns))
+		daemon.PassStart(logger, len(cfg.Deactivate), len(cfg.Remove))
 		_, _, err := reconcile.Pass(cfg, opts)
 		return err
 	}
@@ -234,6 +236,6 @@ OPTIONS
 Without a flag, serve reconciles once at start and then keeps the matched files in sync.
 --dry-run without --once runs one dry pass and exits: it does not start the watch loop.
 
-The config is read once, at startup. The config path is always ~/.skill-model-deactivator.json.
+The config is read once, at startup. The config path is always ~/.skill-deactivator.json.
 `
 }

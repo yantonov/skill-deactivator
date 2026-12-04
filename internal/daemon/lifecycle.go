@@ -24,11 +24,13 @@ func Startup(logger reconcile.Logger, configPath, logPath string, roots []string
 		reconcile.KV{Key: "log", Value: display.Tilde(logPath)})
 }
 
-// PassStart carries the pattern count, because the file count is not known until the pass
-// resolves the patterns.
-func PassStart(logger reconcile.Logger, patterns int) {
+// PassStart carries both pattern counts, because neither the file count nor the directory
+// count is known until the pass resolves the patterns. The two keys stay distinct: a pass that
+// deletes and a pass that patches are different work, and one number would hide one of them.
+func PassStart(logger reconcile.Logger, deactivate, remove int) {
 	logger.Line("info", "reconcile started",
-		reconcile.KV{Key: "patterns", Value: strconv.Itoa(patterns)})
+		reconcile.KV{Key: "deactivate", Value: strconv.Itoa(deactivate)},
+		reconcile.KV{Key: "remove", Value: strconv.Itoa(remove)})
 }
 
 // PassError logs one line and the caller continues: the daemon keeps running, and the next

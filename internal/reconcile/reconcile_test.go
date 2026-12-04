@@ -90,7 +90,7 @@ func writeSkill(t *testing.T, home, name, content string) string {
 // skillsConfig reaches every fixture skill and nothing else.
 func skillsConfig() config.Config {
 	return config.Config{
-		Patterns:       []string{"~/skills/*/SKILL.md"},
+		Deactivate:     []string{"~/skills/*/SKILL.md"},
 		Debounce:       250 * time.Millisecond,
 		RescanInterval: 30 * time.Minute,
 	}
@@ -327,7 +327,7 @@ func TestPassWarnsOnAStalePatternAndFinishes(t *testing.T) {
 	writeSkill(t, home, "skills/a/SKILL.md", "---\nname: a\n---\n")
 
 	cfg := skillsConfig()
-	cfg.Patterns = append(cfg.Patterns, "~/skills/missing-*/SKILL.md")
+	cfg.Deactivate = append(cfg.Deactivate, "~/skills/missing-*/SKILL.md")
 
 	summary, plans, logger := runPass(t, cfg, Options{})
 
@@ -369,7 +369,7 @@ func TestPassSkipsATempFileAndStillCountsItAsWatched(t *testing.T) {
 	// though a real pattern never reaches one.
 	tempPath := writeSkill(t, home, "skills/a/.SKILL.md.1-1.smd-tmp", "not a skill\n")
 
-	cfg := config.Config{Patterns: []string{"~/skills/*/*"}}
+	cfg := config.Config{Deactivate: []string{"~/skills/*/*"}}
 	summary, plans, _ := runPass(t, cfg, Options{})
 
 	if summary.Watched != 2 {
@@ -705,7 +705,7 @@ func TestSummaryLineShape(t *testing.T) {
 	if line.level != levelInfo {
 		t.Errorf("summary level = %q, want %q", line.level, levelInfo)
 	}
-	wantFields := []string{"watched", "changed", "wrote", "skipped", "failed"}
+	wantFields := []string{"watched", "changed", "wrote", "skipped", "failed", "removed"}
 	if got := line.keys(); !equalStrings(got, wantFields) {
 		t.Errorf("summary field order = %v, want %v", got, wantFields)
 	}
@@ -718,6 +718,7 @@ func TestSummaryLineShape(t *testing.T) {
 		"wrote":   "0",
 		"skipped": "1",
 		"failed":  "0",
+		"removed": "0",
 	} {
 		if got, _ := line.field(key); got != want {
 			t.Errorf("summary %s = %q, want %q", key, got, want)

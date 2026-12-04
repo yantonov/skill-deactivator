@@ -118,7 +118,8 @@ func Show(w io.Writer, r Report) error {
 	pathField(&b, "LOG", Tilde(r.LogPath), LogStatus(r.LogExists, r.LogBytes))
 	b.WriteString("\n")
 
-	listField(&b, config.FieldPatterns, r.Loaded.Source(config.FieldPatterns), r.Loaded.Config.Patterns)
+	listField(&b, config.FieldDeactivate, r.Loaded.Source(config.FieldDeactivate), r.Loaded.Config.Deactivate)
+	listField(&b, config.FieldRemove, r.Loaded.Source(config.FieldRemove), r.Loaded.Config.Remove)
 	scalarField(&b, config.FieldDebounce, r.Loaded.Source(config.FieldDebounce), Duration(r.Loaded.Config.Debounce))
 	scalarField(&b, config.FieldRescanInterval, r.Loaded.Source(config.FieldRescanInterval), Duration(r.Loaded.Config.RescanInterval))
 
@@ -132,7 +133,8 @@ type jsonReport struct {
 	ConfigExists   bool      `json:"config_exists"`
 	ConfigValid    bool      `json:"config_valid"`
 	LogPath        string    `json:"log_path"`
-	Patterns       jsonValue `json:"patterns"`
+	Deactivate     jsonValue `json:"deactivate"`
+	Remove         jsonValue `json:"remove"`
 	Debounce       jsonValue `json:"debounce"`
 	RescanInterval jsonValue `json:"rescan_interval"`
 }
@@ -140,6 +142,15 @@ type jsonReport struct {
 type jsonValue struct {
 	Value  any    `json:"value"`
 	Source string `json:"source"`
+}
+
+// listValue keeps an empty list a list in JSON: encoding a nil slice would print null, and a
+// script reading the value would have to test two shapes.
+func listValue(patterns []string) []string {
+	if patterns == nil {
+		return []string{}
+	}
+	return patterns
 }
 
 // ShowJSON writes one object on one line, never pretty-printed, so a script can read it with
@@ -150,9 +161,13 @@ func ShowJSON(w io.Writer, r Report) error {
 		ConfigExists: r.Loaded.Exists,
 		ConfigValid:  r.Loaded.Exists && invalidReason(r.Loaded.Findings) == "",
 		LogPath:      Tilde(r.LogPath),
-		Patterns: jsonValue{
-			Value:  r.Loaded.Config.Patterns,
-			Source: r.Loaded.Source(config.FieldPatterns),
+		Deactivate: jsonValue{
+			Value:  listValue(r.Loaded.Config.Deactivate),
+			Source: r.Loaded.Source(config.FieldDeactivate),
+		},
+		Remove: jsonValue{
+			Value:  listValue(r.Loaded.Config.Remove),
+			Source: r.Loaded.Source(config.FieldRemove),
 		},
 		Debounce: jsonValue{
 			Value:  Duration(r.Loaded.Config.Debounce),

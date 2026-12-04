@@ -15,12 +15,20 @@ import (
 )
 
 // FileName sits in the home directory, at the same path on all three operating systems.
-const FileName = ".skill-model-deactivator.json"
+const FileName = ".skill-deactivator.json"
 
 const (
+	FieldDeactivate     = "deactivate"
+	FieldRemove         = "remove"
 	FieldPatterns       = "patterns"
 	FieldDebounce       = "debounce"
 	FieldRescanInterval = "rescan_interval"
+)
+
+// Both blocks name the same field, so a finding says which block it came from.
+var (
+	FieldDeactivatePatterns = FieldDeactivate + "." + FieldPatterns
+	FieldRemovePatterns     = FieldRemove + "." + FieldPatterns
 )
 
 // The two values Loaded.Source returns.
@@ -51,9 +59,17 @@ func (l Level) String() string {
 
 // Config is the effective config: the file contents merged over the defaults.
 type Config struct {
-	Patterns       []string
+	// Deactivate names the files to keep disabled. Remove names the directories to delete.
+	// The two lists never overlap: one adds a line, the other deletes the tree.
+	Deactivate     []string
+	Remove         []string
 	Debounce       time.Duration
 	RescanInterval time.Duration
+}
+
+// Empty reports the state `serve` refuses to start in: no block names a pattern.
+func (c Config) Empty() bool {
+	return len(c.Deactivate) == 0 && len(c.Remove) == 0
 }
 
 type Finding struct {
@@ -86,7 +102,10 @@ var (
 	ReadFile = os.ReadFile
 
 	// knownKeys is sorted, so a tie in the closest-key search breaks by sorted order.
-	knownKeys = []string{FieldDebounce, FieldPatterns, FieldRescanInterval}
+	knownKeys = []string{FieldDebounce, FieldDeactivate, FieldRemove, FieldRescanInterval}
+
+	// blockKeys holds the keys of one {patterns: [...]} block.
+	blockKeys = []string{FieldPatterns}
 )
 
 const (
@@ -94,8 +113,8 @@ const (
 	defaultRescanInterval = 30 * time.Minute
 )
 
-// defaults leaves Patterns empty: an installed pattern would act on files the user never
-// named, so a run needs at least one pattern and refuses to start without one.
+// defaults leaves both pattern lists empty: an installed pattern would act on files the user
+// never named, so a run needs at least one pattern and refuses to start without one.
 func defaults() Config {
 	return Config{
 		Debounce:       defaultDebounce,
@@ -106,12 +125,20 @@ func defaults() Config {
 // DefaultConfig is the one config text the tool emits: `smd config create` writes it and
 // `smd config validate` prints it when the file is missing. It names two skills rather than a
 // glob, so it never reads as "disable everything", and it holds no duration, so the defaults
-// apply until the user writes a value.
+// apply until the user writes a value. The remove path is a placeholder that holds no
+// SKILL.md, so a created file deletes nothing.
 const DefaultConfig = `{
-  "patterns": [
-    "~/.claude/skills/foo-bar/SKILL.md",
-    "~/.agents/skills/foo-bar/SKILL.md"
-  ]
+  "deactivate": {
+    "patterns": [
+      "~/.claude/skills/foo-bar/SKILL.md",
+      "~/.agents/skills/foo-bar/SKILL.md"
+    ]
+  },
+  "remove": {
+    "patterns": [
+      "~/.claude/skills/foo-bar-old"
+    ]
+  }
 }
 `
 
@@ -181,8 +208,8 @@ func Load() (Loaded, error) {
 			loaded.Findings = []Finding{{
 				Level:   LevelWarn,
 				Subject: path,
-				Message: "config file not found: patterns is empty, so no file can be matched",
-				Suggest: "create " + path + " with the keys patterns, debounce, and rescan_interval",
+				Message: "config file not found: both lists are empty, so nothing can be matched",
+				Suggest: "create " + path + " with the keys deactivate, remove, debounce, and rescan_interval",
 			}}
 			return loaded, nil
 		}
@@ -212,7 +239,7 @@ func decode(data []byte, path string, loaded *Loaded) []Finding {
 			Level:   LevelFail,
 			Subject: path,
 			Message: fmt.Sprintf("config is not valid JSON: %v", err),
-			Suggest: "write the config as a JSON object with the keys patterns, debounce, and rescan_interval",
+			Suggest: "write the config as a JSON object with the keys deactivate, remove, debounce, and rescan_interval",
 		}}
 	}
 
@@ -236,34 +263,7 @@ func decode(data []byte, path string, loaded *Loaded) []Finding {
 		})
 	}
 
-	if rawPatterns, ok := raw[FieldPatterns]; !ok {
-		findings = append(findings, Finding{
-			Level:   LevelFail,
-			Subject: FieldPatterns,
-			Message: FieldPatterns + " is missing: list the files to keep in sync",
-			Suggest: fmt.Sprintf(`add %q with at least one path or glob`, FieldPatterns),
-		})
-	} else {
-		var patterns []string
-		if err := json.Unmarshal(rawPatterns, &patterns); err != nil {
-			findings = append(findings, Finding{
-				Level:   LevelFail,
-				Subject: FieldPatterns,
-				Message: fmt.Sprintf("%s must be an array of strings: %v", FieldPatterns, err),
-				Suggest: `write the patterns as a JSON array of strings, for example ["~/.agents/skills/foo-bar/SKILL.md"]`,
-			})
-		} else if len(patterns) == 0 {
-			findings = append(findings, Finding{
-				Level:   LevelFail,
-				Subject: FieldPatterns,
-				Message: FieldPatterns + " is empty: list the files to keep in sync",
-				Suggest: fmt.Sprintf(`add at least one path or glob to %q`, FieldPatterns),
-			})
-		} else {
-			loaded.Config.Patterns = patterns
-			loaded.fromFile[FieldPatterns] = true
-		}
-	}
+	findings = append(findings, decodeBlocks(raw, loaded)...)
 
 	if rawDebounce, ok := raw[FieldDebounce]; ok {
 		if debounce, finding := decodeDuration(FieldDebounce, rawDebounce); finding != nil {
@@ -292,6 +292,196 @@ func decode(data []byte, path string, loaded *Loaded) []Finding {
 	}
 
 	return findings
+}
+
+// decodeBlocks reads the deactivate and remove blocks. Either may be absent, but the two
+// together must name at least one pattern, so a file that names neither is a fail and not a
+// pass that quietly does nothing.
+func decodeBlocks(raw map[string]json.RawMessage, loaded *Loaded) []Finding {
+	var findings []Finding
+
+	deactivate, deactivateFindings := decodeBlock(raw, FieldDeactivate, loaded)
+	findings = append(findings, deactivateFindings...)
+	remove, removeFindings, removeValid := decodeRemoveBlock(raw, loaded)
+	findings = append(findings, removeFindings...)
+
+	if len(deactivate) == 0 && len(remove) == 0 && !hasFail(findings) {
+		findings = append(findings, Finding{
+			Level:   LevelFail,
+			Subject: FieldDeactivate,
+			Message: FieldDeactivate + " and " + FieldRemove + " name no pattern: nothing would be matched",
+			Suggest: fmt.Sprintf(`add at least one path to %q or to %q`, FieldDeactivate, FieldRemove),
+		})
+	}
+
+	if removeValid {
+		for _, dir := range remove {
+			for _, file := range deactivate {
+				if overlaps(dir, file) {
+					findings = append(findings, Finding{
+						Level:   LevelFail,
+						Subject: dir,
+						Message: fmt.Sprintf("%q in %s holds %q from %s: one deletes what the other disables", dir, FieldRemove, file, FieldDeactivate),
+						Suggest: "keep the directory in one block, usually " + FieldRemove,
+					})
+				}
+			}
+		}
+	}
+
+	return findings
+}
+
+// decodeBlock reads one {patterns: [...]} block. A block that names no pattern is not a
+// finding here: decodeBlocks reports it only when the other block is empty too.
+func decodeBlock(raw map[string]json.RawMessage, field string, loaded *Loaded) ([]string, []Finding) {
+	rawBlock, ok := raw[field]
+	if !ok {
+		return nil, nil
+	}
+
+	patterns, findings := decodePatterns(field, rawBlock)
+	if hasFail(findings) {
+		return nil, findings
+	}
+	loaded.fromFile[field] = true
+	loaded.Config.Deactivate, loaded.Config.Remove = assignBlock(field, patterns, loaded.Config)
+	return patterns, findings
+}
+
+// assignBlock puts one decoded list in its field and leaves the other as it was.
+func assignBlock(field string, patterns []string, cfg Config) (deactivate, remove []string) {
+	if field == FieldDeactivate {
+		return patterns, cfg.Remove
+	}
+	return cfg.Deactivate, patterns
+}
+
+// decodeRemoveBlock reads the remove block and reports whether its patterns can be acted on.
+// A removal is a plain directory path: a wildcard or a backslash is refused here, before any
+// pass runs, because a mistyped glob would delete directories the user never read.
+func decodeRemoveBlock(raw map[string]json.RawMessage, loaded *Loaded) ([]string, []Finding, bool) {
+	found := make(map[string]bool)
+	patterns, findings := decodeBlock(raw, FieldRemove, loaded)
+	removeValid := !hasFail(findings)
+	if patterns == nil {
+		return nil, findings, removeValid
+	}
+
+	valid := removeValid
+	for _, path := range patterns {
+		if strings.Contains(path, `\`) {
+			valid = false
+			findings = append(findings, Finding{
+				Level:   LevelFail,
+				Subject: path,
+				Message: fmt.Sprintf("%s entry %q contains a backslash: write it with forward slashes", FieldRemovePatterns, path),
+				Suggest: `write it with forward slashes: ` + strings.ReplaceAll(path, `\`, "/"),
+			})
+		}
+		if strings.ContainsAny(path, "*?[{") {
+			valid = false
+			findings = append(findings, Finding{
+				Level:   LevelFail,
+				Subject: path,
+				Message: fmt.Sprintf("%s entry %q has a wildcard: a removal names one directory", FieldRemovePatterns, path),
+				Suggest: "write each directory as a plain path, one entry per directory",
+			})
+		}
+		if found[path] {
+			findings = append(findings, Finding{
+				Level:   LevelWarn,
+				Subject: path,
+				Message: fmt.Sprintf("%s names %q twice", FieldRemovePatterns, path),
+				Suggest: "remove the duplicate entry",
+			})
+		}
+		found[path] = true
+	}
+	if len(patterns) == 0 {
+		findings = append(findings, Finding{
+			Level:   LevelWarn,
+			Subject: FieldRemovePatterns,
+			Message: FieldRemovePatterns + " is empty: nothing is removed",
+			Suggest: fmt.Sprintf(`remove the block, or name a directory in %q`, FieldRemovePatterns),
+		})
+	}
+
+	loaded.Config.Remove = patterns
+	return patterns, findings, valid
+}
+
+// decodePatterns reads one patterns array and reports findings under the block that holds it.
+func decodePatterns(field string, rawBlock json.RawMessage) ([]string, []Finding) {
+	var block map[string]json.RawMessage
+	if err := json.Unmarshal(rawBlock, &block); err != nil {
+		return nil, []Finding{{
+			Level:   LevelFail,
+			Subject: field,
+			Message: fmt.Sprintf("%s must be an object holding %q: %v", field, FieldPatterns, err),
+			Suggest: fmt.Sprintf(`write it as {"patterns": ["~/..."]}`),
+		}}
+	}
+
+	var findings []Finding
+	keys := make([]string, 0, len(block))
+	for key := range block {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if key == FieldPatterns {
+			continue
+		}
+		findings = append(findings, Finding{
+			Level:   LevelFail,
+			Subject: field + "." + key,
+			Message: fmt.Sprintf("unknown key %q in %s: the only key is %q", key, field, FieldPatterns),
+			Suggest: "remove it, or use " + FieldPatterns,
+		})
+	}
+
+	rawPatterns, ok := block[FieldPatterns]
+	if !ok {
+		return nil, append(findings, Finding{
+			Level:   LevelFail,
+			Subject: field,
+			Message: fmt.Sprintf("%s has no %q key", field, FieldPatterns),
+			Suggest: fmt.Sprintf(`add "%s" with at least one path`, FieldPatterns),
+		})
+	}
+
+	var patterns []string
+	if err := json.Unmarshal(rawPatterns, &patterns); err != nil {
+		return nil, append(findings, Finding{
+			Level:   LevelFail,
+			Subject: field + "." + FieldPatterns,
+			Message: fmt.Sprintf("%s.%s must be an array of strings: %v", field, FieldPatterns, err),
+			Suggest: `write the patterns as a JSON array of strings, for example ["~/.agents/skills/foo-bar/SKILL.md"]`,
+		})
+	}
+	return patterns, findings
+}
+
+// overlaps reports whether a removal directory holds a file the deactivate block names. A glob
+// is not compared, because the two blocks would have to be resolved to answer it, and a glob in
+// remove is refused anyway.
+func overlaps(dir, file string) bool {
+	if strings.ContainsAny(file, "*?[{") {
+		return false
+	}
+	cleanDir := strings.TrimSuffix(filepath.ToSlash(dir), "/")
+	cleanFile := strings.TrimSuffix(filepath.ToSlash(file), "/")
+	return cleanFile == cleanDir || strings.HasPrefix(cleanFile, cleanDir+"/")
+}
+
+func hasFail(findings []Finding) bool {
+	for _, finding := range findings {
+		if finding.Level == LevelFail {
+			return true
+		}
+	}
+	return false
 }
 
 // decodeDuration reports a value that is not a JSON string, so a bare number is a finding and

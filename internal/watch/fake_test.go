@@ -59,7 +59,7 @@ func startFake(t *testing.T, cfg config.Config) (*Watcher, *fakeWatcher) {
 		events: make(chan fsnotify.Event),
 		errs:   make(chan error),
 	}
-	roots, names, err := targets(cfg.Patterns)
+	roots, names, err := targets(cfg.Deactivate, cfg.Remove)
 	if err != nil {
 		t.Fatalf("targets() error = %v", err)
 	}

@@ -58,7 +58,8 @@ func firstMessage(findings []Finding, level Level) string {
 
 func TestLoadReadsEveryFieldFromTheFile(t *testing.T) {
 	loaded := loadFile(t, `{
-		"patterns": ["~/one/SKILL.md", "~/two/*/SKILL.md"],
+		"deactivate": {"patterns": ["~/one/SKILL.md", "~/two/*/SKILL.md"]},
+		"remove": {"patterns": ["~/old-one", "~/old-two/"]},
 		"debounce": "1s",
 		"rescan_interval": "5m"
 	}`)
@@ -73,12 +74,16 @@ func TestLoadReadsEveryFieldFromTheFile(t *testing.T) {
 		t.Errorf("findings = %v, want none", loaded.Findings)
 	}
 	want := Config{
-		Patterns:       []string{"~/one/SKILL.md", "~/two/*/SKILL.md"},
+		Deactivate:     []string{"~/one/SKILL.md", "~/two/*/SKILL.md"},
+		Remove:         []string{"~/old-one", "~/old-two/"},
 		Debounce:       time.Second,
 		RescanInterval: 5 * time.Minute,
 	}
-	if !equalPatterns(loaded.Config.Patterns, want.Patterns) {
-		t.Errorf("Patterns = %v, want %v", loaded.Config.Patterns, want.Patterns)
+	if !equalPatterns(loaded.Config.Deactivate, want.Deactivate) {
+		t.Errorf("Deactivate = %v, want %v", loaded.Config.Deactivate, want.Deactivate)
+	}
+	if !equalPatterns(loaded.Config.Remove, want.Remove) {
+		t.Errorf("Remove = %v, want %v", loaded.Config.Remove, want.Remove)
 	}
 	if loaded.Config.Debounce != want.Debounce {
 		t.Errorf("Debounce = %v, want %v", loaded.Config.Debounce, want.Debounce)
@@ -122,8 +127,8 @@ func TestLoadMissingFileGivesDefaultsAndOneWarning(t *testing.T) {
 		RescanInterval: 30 * time.Minute,
 	}
 	// An installed pattern would make the daemon act on files the user never named.
-	if len(loaded.Config.Patterns) != 0 {
-		t.Errorf("Patterns = %v, want an empty list", loaded.Config.Patterns)
+	if len(loaded.Config.Deactivate) != 0 || len(loaded.Config.Remove) != 0 {
+		t.Errorf("patterns = %v and %v, want two empty lists", loaded.Config.Deactivate, loaded.Config.Remove)
 	}
 	if loaded.Config.Debounce != want.Debounce {
 		t.Errorf("Debounce = %v, want %v", loaded.Config.Debounce, want.Debounce)
@@ -151,54 +156,80 @@ func TestLoadRejectsBadContent(t *testing.T) {
 	}{
 		{
 			name: "YAML content",
-			content: "patterns:\n  - ~/.claude/skills/*/SKILL.md\n" +
+			content: "deactivate:\n  - ~/.claude/skills/*/SKILL.md\n" +
 				"debounce: 250ms\nrescan_interval: 30m\n",
 			wantMessage: "JSON",
 		},
 		{
-			name:        "unknown key paterns",
-			content:     `{"patterns": ["~/a/SKILL.md"], "paterns": ["~/b/SKILL.md"]}`,
-			wantMessage: "patterns",
+			name:        "the old top-level patterns key",
+			content:     `{"patterns": ["~/a/SKILL.md"]}`,
+			wantMessage: "unknown key",
 		},
 		{
-			name:        "unknown key patternz",
-			content:     `{"patterns": ["~/a/SKILL.md"], "patternz": ["~/b/SKILL.md"]}`,
-			wantMessage: "patterns",
-		},
-		{
-			name:        "unknown key zzzzzzzz",
-			content:     `{"patterns": ["~/a/SKILL.md"], "zzzzzzzz": 1}`,
+			name:        "unknown key deactivat",
+			content:     `{"deactivat": {"patterns": ["~/a/SKILL.md"]}}`,
 			wantMessage: "closest known key",
 		},
 		{
-			name:        "patterns missing",
-			content:     `{"debounce": "250ms", "rescan_interval": "30m"}`,
-			wantMessage: "missing",
+			name:        "unknown key inside a block",
+			content:     `{"deactivate": {"paterns": ["~/a/SKILL.md"]}}`,
+			wantMessage: "unknown key",
 		},
 		{
-			name:        "patterns empty",
-			content:     `{"patterns": []}`,
-			wantMessage: "empty",
+			name:        "both blocks empty",
+			content:     `{"debounce": "250ms", "rescan_interval": "30m"}`,
+			wantMessage: "name no pattern",
+		},
+		{
+			name:        "both blocks hold an empty list",
+			content:     `{"deactivate": {"patterns": []}, "remove": {"patterns": []}}`,
+			wantMessage: "name no pattern",
+		},
+		{
+			name:        "a block with no patterns key",
+			content:     `{"deactivate": {}}`,
+			wantMessage: `no "patterns" key`,
+		},
+		{
+			name:        "a pattern of the wrong type",
+			content:     `{"deactivate": {"patterns": "~/a/SKILL.md"}}`,
+			wantMessage: "array of strings",
+		},
+		{
+			name:        "a wildcard in remove",
+			content:     `{"remove": {"patterns": ["~/skills/*"]}}`,
+			wantMessage: "wildcard",
+		},
+		{
+			name:        "a backslash in remove",
+			content:     `{"remove": {"patterns": ["~/skills\\old"]}}`,
+			wantMessage: "backslash",
+		},
+		{
+			name: "one path in both blocks",
+			content: `{"deactivate": {"patterns": ["~/skills/old/SKILL.md"]},
+				"remove": {"patterns": ["~/skills/old"]}}`,
+			wantMessage: "holds",
 		},
 		{
 			name:        "debounce without a unit",
-			content:     `{"patterns": ["~/a/SKILL.md"], "debounce": "300"}`,
+			content:     `{"deactivate": {"patterns": ["~/a/SKILL.md"]}, "debounce": "300"}`,
 			wantMessage: "300ms",
 			wantSuggest: "300ms",
 		},
 		{
 			name:        "debounce as a number",
-			content:     `{"patterns": ["~/a/SKILL.md"], "debounce": 300}`,
+			content:     `{"deactivate": {"patterns": ["~/a/SKILL.md"]}, "debounce": 300}`,
 			wantMessage: "debounce",
 		},
 		{
 			name:        "debounce negative",
-			content:     `{"patterns": ["~/a/SKILL.md"], "debounce": "-1s"}`,
+			content:     `{"deactivate": {"patterns": ["~/a/SKILL.md"]}, "debounce": "-1s"}`,
 			wantMessage: "greater than zero",
 		},
 		{
 			name:        "rescan_interval without a unit",
-			content:     `{"patterns": ["~/a/SKILL.md"], "rescan_interval": "30"}`,
+			content:     `{"deactivate": {"patterns": ["~/a/SKILL.md"]}, "rescan_interval": "30"}`,
 			wantMessage: "30ms",
 		},
 	}
@@ -259,7 +290,7 @@ func TestLoadAcceptsValidDurations(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			loaded := loadFile(t, `{"patterns": ["~/a/SKILL.md"], "debounce": `+
+			loaded := loadFile(t, `{"deactivate": {"patterns": ["~/a/SKILL.md"]}, "debounce": `+
 				test.debounce+`, "rescan_interval": `+test.rescan+`}`)
 
 			if len(loaded.Findings) != 0 {
@@ -289,13 +320,16 @@ func TestValidateKeepsTheOrder(t *testing.T) {
 }
 
 func TestClosestKeyBreaksATieBySortedOrder(t *testing.T) {
-	// zzzzzzzz shares no character with any key, so the three distances tie on length. The
-	// sorted order puts debounce first among the tied keys.
+	// zzzzzzzz shares no character with any key, so the distances tie on length. The sorted
+	// order puts debounce first among the tied keys.
 	if got, want := closestKey("zzzzzzzz"), FieldDebounce; got != want {
 		t.Errorf("closestKey(zzzzzzzz) = %q, want %q", got, want)
 	}
-	if got, want := closestKey("paterns"), FieldPatterns; got != want {
-		t.Errorf("closestKey(paterns) = %q, want %q", got, want)
+	if got, want := closestKey("deactivat"), FieldDeactivate; got != want {
+		t.Errorf("closestKey(deactivat) = %q, want %q", got, want)
+	}
+	if got, want := closestKey("remov"), FieldRemove; got != want {
+		t.Errorf("closestKey(remov) = %q, want %q", got, want)
 	}
 }
 
@@ -327,7 +361,7 @@ func equalPatterns(a, b []string) bool {
 // exposes, so a caller can count the opens.
 func TestLoadReadsTheFileThroughTheSeam(t *testing.T) {
 	home := newHome(t)
-	writeFile(t, home, `{"patterns": ["~/skills/*/SKILL.md"]}`)
+	writeFile(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`)
 
 	opens := 0
 	previous := ReadFile
@@ -345,7 +379,7 @@ func TestLoadReadsTheFileThroughTheSeam(t *testing.T) {
 		t.Errorf("opens = %d, want 1", opens)
 	}
 	// The parsed value is what the caller holds: no second load is needed.
-	if got := loaded.Config.Patterns; len(got) != 1 || got[0] != "~/skills/*/SKILL.md" {
+	if got := loaded.Config.Deactivate; len(got) != 1 || got[0] != "~/skills/*/SKILL.md" {
 		t.Errorf("patterns = %v, want the fixture pattern", got)
 	}
 	if opens != 1 {
@@ -395,15 +429,18 @@ func TestCreateWritesTheDefaultFile(t *testing.T) {
 		"~/.claude/skills/foo-bar/SKILL.md",
 		"~/.agents/skills/foo-bar/SKILL.md",
 	}
-	if got := loaded.Config.Patterns; !equalPatterns(got, wantPatterns) {
-		t.Errorf("patterns = %v, want %v", got, wantPatterns)
+	if got := loaded.Config.Deactivate; !equalPatterns(got, wantPatterns) {
+		t.Errorf("Deactivate = %v, want %v", got, wantPatterns)
+	}
+	if got, want := loaded.Config.Remove, []string{"~/.claude/skills/foo-bar-old"}; !equalPatterns(got, want) {
+		t.Errorf("Remove = %v, want %v", got, want)
 	}
 }
 
 // TestCreateRefusesAnExistingFile: it never overwrites a config the user may have written.
 func TestCreateRefusesAnExistingFile(t *testing.T) {
 	home := newHome(t)
-	content := `{"patterns": ["~/skills/*/SKILL.md"]}`
+	content := `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`
 	path := writeFile(t, home, content)
 
 	if _, err := Create(); !errors.Is(err, ErrExists) {
@@ -416,5 +453,73 @@ func TestCreateRefusesAnExistingFile(t *testing.T) {
 	}
 	if string(data) != content {
 		t.Errorf("file = %q, want the original %q", data, content)
+	}
+}
+
+// TestLoadReadsRemoveAlone: a file that names only a removal directory is runnable, so a user
+// can delete a skill without also declaring a file to patch.
+func TestLoadReadsRemoveAlone(t *testing.T) {
+	loaded := loadFile(t, `{"remove": {"patterns": ["~/.claude/skills/old-skill"]}}`)
+
+	if len(loaded.Findings) != 0 {
+		t.Fatalf("findings = %v, want none", loaded.Findings)
+	}
+	if len(loaded.Config.Remove) != 1 || loaded.Config.Remove[0] != "~/.claude/skills/old-skill" {
+		t.Errorf("Remove = %v, want the fixture path", loaded.Config.Remove)
+	}
+	if len(loaded.Config.Deactivate) != 0 {
+		t.Errorf("Deactivate = %v, want an empty list", loaded.Config.Deactivate)
+	}
+	if loaded.Config.Empty() {
+		t.Error("Empty() = true, want false: one pattern is enough to run")
+	}
+	if got := loaded.Source(FieldRemove); got != SourceFile {
+		t.Errorf("Source(remove) = %q, want %q", got, SourceFile)
+	}
+	if got := loaded.Source(FieldDeactivate); got != SourceDefault {
+		t.Errorf("Source(deactivate) = %q, want %q: the file names no such block", got, SourceDefault)
+	}
+}
+
+// TestLoadWarnsOnADuplicateRemoveEntry: the same directory twice is one deletion, so the second
+// entry is a warning and not a failure.
+func TestLoadWarnsOnADuplicateRemoveEntry(t *testing.T) {
+	loaded := loadFile(t, `{"remove": {"patterns": ["~/old", "~/old"]}}`)
+
+	if levelCount(loaded.Findings, LevelFail) != 0 {
+		t.Errorf("findings = %v, want no failure", loaded.Findings)
+	}
+	if message := firstMessage(loaded.Findings, LevelWarn); !strings.Contains(message, "twice") {
+		t.Errorf("warning = %q, want it to name the duplicate", message)
+	}
+}
+
+// TestLoadWarnsOnAnEmptyRemoveBlock: the block with no pattern is a warning, because the other
+// block may still name a file to patch.
+func TestLoadWarnsOnAnEmptyRemoveBlock(t *testing.T) {
+	loaded := loadFile(t, `{"deactivate": {"patterns": ["~/a/SKILL.md"]}, "remove": {"patterns": []}}`)
+
+	if levelCount(loaded.Findings, LevelFail) != 0 {
+		t.Errorf("findings = %v, want no failure", loaded.Findings)
+	}
+	if message := firstMessage(loaded.Findings, LevelWarn); !strings.Contains(message, "nothing is removed") {
+		t.Errorf("warning = %q, want it to say nothing is removed", message)
+	}
+}
+
+// TestRemoveRefusesAWildcardBeforeAnyPass: a glob in the removal list would delete directories
+// the user never read, so it is a load failure and not a pass-time warning.
+func TestRemoveRefusesAWildcardBeforeAnyPass(t *testing.T) {
+	for _, entry := range []string{"~/skills/*", "~/skills/**", "~/skills/[ab]", "~/skills/{a,b}"} {
+		t.Run(entry, func(t *testing.T) {
+			loaded := loadFile(t, `{"remove": {"patterns": ["`+entry+`"]}}`)
+
+			if levelCount(loaded.Findings, LevelFail) == 0 {
+				t.Fatalf("findings = %v, want a failure for %q", loaded.Findings, entry)
+			}
+			if message := firstMessage(loaded.Findings, LevelFail); !strings.Contains(message, "wildcard") {
+				t.Errorf("message = %q, want it to name the wildcard", message)
+			}
+		})
 	}
 }

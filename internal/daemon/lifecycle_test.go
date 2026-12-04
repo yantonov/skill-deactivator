@@ -34,7 +34,7 @@ func TestStartupNamesTheConfigTheLogAndTheRoots(t *testing.T) {
 
 	logger := &capture{}
 	Startup(logger,
-		filepath.Join(home, ".skill-model-deactivator.json"),
+		filepath.Join(home, ".skill-deactivator.json"),
 		filepath.Join(home, "state", "smd.log"),
 		[]string{filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills")})
 
@@ -54,7 +54,7 @@ func TestStartupNamesTheConfigTheLogAndTheRoots(t *testing.T) {
 			t.Errorf("field %d = %q, want %q", i, line.kv[i].Key, key)
 		}
 	}
-	if got, want := line.kv[0].Value, "~/.skill-model-deactivator.json"; got != want {
+	if got, want := line.kv[0].Value, "~/.skill-deactivator.json"; got != want {
 		t.Errorf("config = %q, want %q", got, want)
 	}
 	if got, want := line.kv[1].Value, "~/state/smd.log"; got != want {
@@ -78,11 +78,12 @@ func TestStartupWithoutRootsHasNoMessage(t *testing.T) {
 	}
 }
 
-// TestPassStartCountsThePatterns: the line carries the pass's input, because the file count is
-// not known before the pass resolves.
-func TestPassStartCountsThePatterns(t *testing.T) {
+// TestPassStartCountsBothLists: the line carries the pass's input, because neither the file
+// count nor the directory count is known before the pass resolves. The two numbers stay
+// separate fields, so a pass that deletes is visible as its own number.
+func TestPassStartCountsBothLists(t *testing.T) {
 	logger := &capture{}
-	PassStart(logger, 3)
+	PassStart(logger, 3, 2)
 
 	if len(logger.lines) != 1 {
 		t.Fatalf("lines = %d, want 1", len(logger.lines))
@@ -91,11 +92,14 @@ func TestPassStartCountsThePatterns(t *testing.T) {
 	if line.level != "info" {
 		t.Errorf("level = %q, want %q", line.level, "info")
 	}
-	if len(line.kv) != 1 || line.kv[0].Key != "patterns" {
-		t.Fatalf("fields = %v, want the one patterns field", line.kv)
+	if len(line.kv) != 2 || line.kv[0].Key != "deactivate" || line.kv[1].Key != "remove" {
+		t.Fatalf("fields = %v, want a deactivate field then a remove field", line.kv)
 	}
 	if got, want := line.kv[0].Value, strconv.Itoa(3); got != want {
-		t.Errorf("patterns = %q, want %q", got, want)
+		t.Errorf("deactivate = %q, want %q", got, want)
+	}
+	if got, want := line.kv[1].Value, strconv.Itoa(2); got != want {
+		t.Errorf("remove = %q, want %q", got, want)
 	}
 }
 
@@ -104,10 +108,10 @@ func TestLifecycleLinesGoToTheSinkAndTheFile(t *testing.T) {
 	logger, dir, stdout := newSink(t)
 
 	Startup(logger, "/a/config.json", "/a/state/smd.log", []string{"/a/skills"})
-	PassStart(logger, 1)
+	PassStart(logger, 1, 0)
 
 	for _, want := range []string{"config=/a/config.json", "log=/a/state/smd.log",
-		"patterns=1  reconcile started"} {
+		"deactivate=1 remove=0  reconcile started"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout is missing %q:\n%s", want, stdout.String())
 		}

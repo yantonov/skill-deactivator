@@ -91,7 +91,7 @@ func TestASecondServeExitsZeroAndNamesTheFirst(t *testing.T) {
 	}
 	// The second instance opened no log either: the startup line in the file is the first
 	// instance's.
-	startups := linesWith(logFileText(t, home), "config=~/.skill-model-deactivator.json")
+	startups := linesWith(logFileText(t, home), "config=~/.skill-deactivator.json")
 	if len(startups) != 1 {
 		t.Errorf("startup lines = %d, want 1: the second instance wrote to the log", len(startups))
 	}

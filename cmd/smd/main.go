@@ -1,4 +1,5 @@
-// Command smd keeps skill frontmatter in sync with a declared list of patterns.
+// Command smd keeps skill frontmatter in sync with a declared list of patterns, and deletes
+// the skill directories a second list names.
 package main
 
 import (
@@ -259,11 +260,14 @@ func logStatusOf(path string) (bool, int64) {
 	return true, info.Size()
 }
 
-const helpTitle = "keep skill frontmatter in sync with a declared list of patterns"
+const helpTitle = "keep skill frontmatter in sync, and delete the skill directories you name"
 
 // helpText is the help body without the title and the two path lines, which runHelp prints.
 func helpText() string {
 	return `
+The config holds two lists: deactivate names files to disable, remove names skill directories
+to delete. A removal needs a SKILL.md inside the directory and happens before the file pass.
+
 COMMANDS
   config show       Show the effective config and both paths.
   config validate   Check the config and the matched files. No writes.
@@ -282,6 +286,6 @@ OPTIONS
   --follow    Keep printing new log lines (log).
   --all       Print the whole log, including the rotated file (log).
 
-The config path is always ~/.skill-model-deactivator.json. There is no --config flag.
+The config path is always ~/.skill-deactivator.json. There is no --config flag.
 `
 }

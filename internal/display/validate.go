@@ -16,6 +16,8 @@ type ValidateReport struct {
 	LogPath  string
 	Patterns int
 	Files    int
+	Removals int
+	Dirs     int
 	Findings []config.Finding
 	Strict   bool
 	NoConfig bool
@@ -53,7 +55,8 @@ func (r ValidateReport) ExitCode() int {
 func Validate(w io.Writer, r ValidateReport) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%-13s%s %s\n", "config", Tilde(r.Loaded.Path), ConfigStatus(r.Loaded))
-	fmt.Fprintf(&b, "%-13s%s, %s\n", "patterns", count(r.Patterns, "pattern"), count(r.Files, "file"))
+	fmt.Fprintf(&b, "%-13s%s, %s\n", config.FieldDeactivate, count(r.Patterns, "pattern"), count(r.Files, "file"))
+	fmt.Fprintf(&b, "%-13s%s, %s\n", config.FieldRemove, count(r.Removals, "pattern"), count(r.Dirs, "directory"))
 	exists, size := logStatusOf(r.LogPath)
 	fmt.Fprintf(&b, "%-13s%s %s\n", "log", Tilde(r.LogPath), LogStatus(exists, size))
 	b.WriteString("\n")
@@ -124,11 +127,17 @@ func findingLine(finding config.Finding) string {
 	return subject + ": " + message
 }
 
+// count reads "1 directory" and "2 directories": adding s to a word that ends in y would
+// print "directorys".
 func count(n int, noun string) string {
+	word := noun + "s"
+	if strings.HasSuffix(noun, "y") {
+		word = strings.TrimSuffix(noun, "y") + "ies"
+	}
 	if n == 1 {
 		return fmt.Sprintf("%d %s", n, noun)
 	}
-	return fmt.Sprintf("%d %ss", n, noun)
+	return fmt.Sprintf("%d %s", n, word)
 }
 
 // logStatusOf reports an unreadable path as missing: validate never fails on the log path.

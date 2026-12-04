@@ -414,7 +414,7 @@ func TestLogFollowWithoutAFile(t *testing.T) {
 // and no temp file appears.
 func TestLogNeverWrites(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"patterns": ["~/skills/*/SKILL.md"]}`)
+	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`)
 	logFixture(t, home, 20)
 	writeLogFile(t, home, platform.LogFileName+".1", numberedLines(0, 4))
 

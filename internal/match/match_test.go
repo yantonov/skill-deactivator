@@ -491,3 +491,108 @@ func TestResolveDoesNotFoldCaseOnACaseSensitiveFilesystem(t *testing.T) {
 		t.Errorf("findings = %v, want one stale warning", result.Findings)
 	}
 }
+
+// --- removals: ResolveDirs ---
+
+// A removal names a directory, and a trailing separator is a way of writing that.
+func TestResolveDirsAcceptsADirectoryWithATrailingSeparator(t *testing.T) {
+	home := newHome(t)
+	writeTree(t, home, "skills/gone/SKILL.md")
+
+	for _, raw := range []string{"~/skills/gone", "~/skills/gone/", "~/skills/gone" + string(filepath.Separator)} {
+		result, err := ResolveDirs([]string{raw})
+		if err != nil {
+			t.Fatalf("ResolveDirs(%q) error = %v", raw, err)
+		}
+		want := filepath.Join(home, "skills", "gone")
+		if len(result.Dirs) != 1 || result.Dirs[0] != want {
+			t.Errorf("ResolveDirs(%q) = %v, want %q", raw, result.Dirs, want)
+		}
+		if len(result.Findings) != 0 {
+			t.Errorf("ResolveDirs(%q) findings = %v, want none", raw, result.Findings)
+		}
+	}
+}
+
+// A file is not a directory: the entry is a warning that names the block which would delete it.
+func TestResolveDirsWarnsOnAFile(t *testing.T) {
+	home := newHome(t)
+	writeTree(t, home, "skills/one/SKILL.md")
+
+	result, err := ResolveDirs([]string{"~/skills/one/SKILL.md"})
+	if err != nil {
+		t.Fatalf("ResolveDirs() error = %v", err)
+	}
+	if len(result.Dirs) != 0 {
+		t.Errorf("Dirs = %v, want none: a file is not a removal target", result.Dirs)
+	}
+	if len(result.Findings) != 1 || result.Findings[0].Level != config.LevelWarn {
+		t.Fatalf("findings = %v, want one warning", result.Findings)
+	}
+	if !strings.Contains(result.Findings[0].Message, "not a directory") {
+		t.Errorf("message = %q, want it to say the entry is not a directory", result.Findings[0].Message)
+	}
+	if IsStale(result.Findings[0]) {
+		t.Error("IsStale() = true: a removal finding must not read as a stale file pattern")
+	}
+}
+
+// A path that is not there is the state the entry asks for, so it is not a warning: a pass
+// every thirty minutes would otherwise warn about the same finished removal forever.
+func TestResolveDirsReportsAMissingDirectoryAsGone(t *testing.T) {
+	newHome(t)
+
+	result, err := ResolveDirs([]string{"~/skills/absent"})
+	if err != nil {
+		t.Fatalf("ResolveDirs() error = %v", err)
+	}
+	if len(result.Dirs) != 0 {
+		t.Errorf("Dirs = %v, want none", result.Dirs)
+	}
+	if len(result.Findings) != 0 {
+		t.Errorf("findings = %v, want none: a missing directory is the desired state", result.Findings)
+	}
+	if len(result.Gone) != 1 || !strings.HasSuffix(result.Gone[0], "skills/absent") {
+		t.Errorf("Gone = %v, want the expanded path", result.Gone)
+	}
+}
+
+// Two spellings of one directory are one entry, so the pass deletes it once and does not log a
+// second failure for the path that is already gone.
+func TestResolveDirsDedupesTwoSpellingsOfOneDirectory(t *testing.T) {
+	home := newHome(t)
+	writeTree(t, home, "skills/gone/SKILL.md")
+
+	result, err := ResolveDirs([]string{"~/skills/gone", "~/skills/gone/"})
+	if err != nil {
+		t.Fatalf("ResolveDirs() error = %v", err)
+	}
+	if len(result.Dirs) != 1 {
+		t.Errorf("Dirs = %v, want one entry", result.Dirs)
+	}
+}
+
+// A symlink to a directory is listed as a removal target and recorded, so the caller can unlink
+// it instead of following it.
+func TestResolveDirsRecordsASymlink(t *testing.T) {
+	home := newHome(t)
+	writeTree(t, home, "real/gone/SKILL.md")
+	link := filepath.Join(home, "skills", "gone")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatalf("create the link's directory: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(home, "real", "gone"), link); err != nil {
+		t.Skipf("this platform cannot create the symlink the case needs: %v", err)
+	}
+
+	result, err := ResolveDirs([]string{"~/skills/gone"})
+	if err != nil {
+		t.Fatalf("ResolveDirs() error = %v", err)
+	}
+	if len(result.Dirs) != 1 || result.Dirs[0] != link {
+		t.Fatalf("Dirs = %v, want the link %q", result.Dirs, link)
+	}
+	if !result.Symlinks[link] {
+		t.Error("Symlinks does not record the link, so the caller would delete its target")
+	}
+}
