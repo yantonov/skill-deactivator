@@ -32,7 +32,7 @@ func existsIn(t *testing.T, path string) bool {
 // pass to the filesystem, deletes a directory that holds a SKILL.md and leaves one that does not.
 func TestServeOnceRemovesADeclaredSkillDirectory(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"remove": {"patterns": ["~/skills/gone", "~/skills/kept"]}}`)
+	writeConfig(t, home, "remove:\n  patterns:\n    - \"~/skills/gone\"\n    - \"~/skills/kept\"\n")
 	gone := writeDir(t, home, "skills/gone", "SKILL.md", "notes.md")
 	kept := writeDir(t, home, "skills/kept", "notes.md")
 
@@ -62,7 +62,7 @@ func TestServeOnceRemovesADeclaredSkillDirectory(t *testing.T) {
 // deletion is a write.
 func TestServeOnceDryRunKeepsADeclaredDirectory(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"remove": {"patterns": ["~/skills/gone"]}}`)
+	writeConfig(t, home, "remove:\n  patterns:\n    - \"~/skills/gone\"\n")
 	gone := writeDir(t, home, "skills/gone", "SKILL.md")
 
 	stdout, stderr, code := runCLI(t, "serve", "--once", "--dry-run")
@@ -84,8 +84,8 @@ func TestServeOnceDryRunKeepsADeclaredDirectory(t *testing.T) {
 // TestConfigShowReportsBothLists: show prints the two blocks, and each carries its own source.
 func TestConfigShowReportsBothLists(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]},
-		"remove": {"patterns": ["~/skills/gone"]}}`)
+	writeConfig(t, home, "deactivate:\n  patterns:\n    - \"~/skills/*/SKILL.md\"\n"+
+		"remove:\n  patterns:\n    - \"~/skills/gone\"\n")
 
 	stdout, stderr, code := runCLI(t, "config", "show")
 
@@ -108,7 +108,7 @@ func TestConfigShowReportsBothLists(t *testing.T) {
 // TestConfigValidateReportsARemovalDirectory: validate counts the removal list and never deletes.
 func TestConfigValidateReportsARemovalDirectory(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"remove": {"patterns": ["~/skills/gone", "~/skills/absent"]}}`)
+	writeConfig(t, home, "remove:\n  patterns:\n    - \"~/skills/gone\"\n    - \"~/skills/absent\"\n")
 	// "absent" is the state the entry asks for, so a missing directory is not a finding.
 	gone := writeDir(t, home, "skills/gone", "SKILL.md")
 
@@ -134,7 +134,7 @@ func TestConfigValidateReportsARemovalDirectory(t *testing.T) {
 // user moves it to the other block instead of losing the entry silently.
 func TestConfigValidateWarnsOnARemovalFile(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"remove": {"patterns": ["~/skills/one/SKILL.md"]}}`)
+	writeConfig(t, home, "remove:\n  patterns:\n    - \"~/skills/one/SKILL.md\"\n")
 	writeDir(t, home, "skills/one", "SKILL.md")
 
 	_, stderr, code := runCLI(t, "config", "validate")
@@ -151,7 +151,7 @@ func TestConfigValidateWarnsOnARemovalFile(t *testing.T) {
 // removal list that could delete more than the user read.
 func TestServeRefusesAWildcardRemoval(t *testing.T) {
 	home := newHome(t)
-	writeConfig(t, home, `{"remove": {"patterns": ["~/skills/*"]}}`)
+	writeConfig(t, home, "remove:\n  patterns:\n    - \"~/skills/*\"\n")
 	writeDir(t, home, "skills/one", "SKILL.md")
 
 	stdout, stderr, code := runCLI(t, "serve", "--once")

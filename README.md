@@ -45,20 +45,17 @@ changing them".
 
 One file declares intent. A background daemon makes the skill files match it.
 
-```json
-{
-  "deactivate": {
-    "patterns": [
-      "~/.claude/skills/foo-bar/SKILL.md",
-      "~/.agents/skills/foo-bar/SKILL.md"
-    ]
-  },
-  "remove": {
-    "patterns": [
-      "~/.claude/skills/foo-bar-old"
-    ]
-  }
-}
+```yaml
+# The skills the model may not pick on its own.
+deactivate:
+  patterns:
+    - "~/.claude/skills/foo-bar/SKILL.md"
+    - "~/.agents/skills/foo-bar/SKILL.md"
+
+# The skill directories to delete, with everything inside them.
+remove:
+  patterns:
+    - "~/.claude/skills/foo-bar-old"
 ```
 
 `foo-bar` is a placeholder: replace it with the skills you want to disable. `debounce` and
@@ -100,7 +97,7 @@ again on the next pass.
 
 ```bash
 go install github.com/yantonov/skill-model-deactivator/cmd/smd@latest
-smd config create     # writes ~/.skill-deactivator.json
+smd config create     # writes ~/.skill-deactivator.yaml
 ```
 
 The created file names two example skills, `foo-bar`, and one example directory,
@@ -124,10 +121,14 @@ smd help                  # paths, commands, options
 smd version               # build version, Go version, platform
 ```
 
-Config is JSON at `~/.skill-deactivator.json`, the same path on Windows, Linux, and
-macOS, with no flag to move it. A `deactivate` pattern may use either separator, so a copied
-Windows path works unchanged. `debounce` and `rescan_interval` are optional: a missing key
-takes the default, so the file only has to hold one of the two lists.
+Config is YAML at `~/.skill-deactivator.yaml`, the same path on Windows, Linux, and
+macOS, with no flag to move it. YAML is what lets the file carry `#` comments: a list of skill
+paths is where a reader asks why a path is there. Quote every path, because an unquoted `~` is
+null and an unquoted `true` is a boolean, and the tool refuses either rather than dropping it.
+
+A `deactivate` pattern may use either separator, so a copied Windows path works unchanged.
+`debounce` and `rescan_interval` are optional: a missing key takes the default, so the file only
+has to hold one of the two lists.
 
 Log lines go to stdout, and to `smd.log` in the state directory as well, so both work:
 

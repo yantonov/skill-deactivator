@@ -23,12 +23,15 @@ func withFakeHome(t *testing.T, home string) {
 }
 
 // fixture names all three keys, so every field comes from the file.
-const fixture = `{
-  "deactivate": {"patterns": ["~/.claude/skills/*/SKILL.md", "~/.agents/skills/*/SKILL.md"]},
-  "remove": {"patterns": ["~/.claude/skills/old-skill"]},
-  "debounce": "250ms",
-  "rescan_interval": "30m"
-}
+const fixture = `deactivate:
+  patterns:
+    - "~/.claude/skills/*/SKILL.md"
+    - "~/.agents/skills/*/SKILL.md"
+remove:
+  patterns:
+    - "~/.claude/skills/old-skill"
+debounce: "250ms"
+rescan_interval: "30m"
 `
 
 // loadFrom goes through config.Load, which is the only path that records where each value came
@@ -137,7 +140,7 @@ func TestConfigStatus(t *testing.T) {
 		{
 			"valid",
 			config.Loaded{Path: "/x", Exists: true, Bytes: 412},
-			"(exists, 412 bytes, valid JSON)",
+			"(exists, 412 bytes, valid YAML)",
 		},
 		{
 			"invalid",
@@ -191,7 +194,7 @@ func TestShowFromTheFile(t *testing.T) {
 		t.Fatalf("Show() error = %v, want nil", err)
 	}
 
-	want := fmt.Sprintf("CONFIG   ~/%s   (exists, %d bytes, valid JSON)\n",
+	want := fmt.Sprintf("CONFIG   ~/%s   (exists, %d bytes, valid YAML)\n",
 		config.FileName, len(fixture)) +
 		"LOG      ~/.local/state/skill-model-deactivator/smd.log   (23 KiB)\n" +
 		"\n" +
@@ -370,7 +373,7 @@ func TestShowInvalidConfig(t *testing.T) {
 }
 
 // TestHelpConfigStatus: the same status as config show, but the short `valid` instead of
-// `valid JSON`.
+// `valid YAML`.
 func TestHelpConfigStatus(t *testing.T) {
 	tests := []struct {
 		name string

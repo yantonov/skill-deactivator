@@ -236,6 +236,6 @@ OPTIONS
 Without a flag, serve reconciles once at start and then keeps the matched files in sync.
 --dry-run without --once runs one dry pass and exits: it does not start the watch loop.
 
-The config is read once, at startup. The config path is always ~/.skill-deactivator.json.
+The config is read once, at startup. The config path is always ~/.skill-deactivator.yaml.
 `
 }

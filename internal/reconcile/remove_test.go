@@ -192,7 +192,7 @@ func TestRemoveRefusesAPathThatHoldsTheConfigOrTheLog(t *testing.T) {
 		guard func(dir string) Options
 	}{
 		{"the config file", func(dir string) Options {
-			return Options{ConfigPath: filepath.Join(dir, "settings.json")}
+			return Options{ConfigPath: filepath.Join(dir, "settings.yaml")}
 		}},
 		{"the log file", func(dir string) Options {
 			return Options{LogPath: filepath.Join(dir, "smd.log")}

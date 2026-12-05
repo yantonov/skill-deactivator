@@ -22,11 +22,11 @@ func TestConfigCreate(t *testing.T) {
 	if stderr != "" {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
-	if want := "created ~/.skill-deactivator.json\n"; !strings.HasPrefix(stdout, want) {
+	if want := "created ~/.skill-deactivator.yaml\n"; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 
-	data, err := os.ReadFile(filepath.Join(home, ".skill-deactivator.json"))
+	data, err := os.ReadFile(filepath.Join(home, ".skill-deactivator.yaml"))
 	if err != nil {
 		t.Fatalf("read the created file: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestConfigCreate(t *testing.T) {
 // TestConfigCreateRefusesAnExistingFile: the file is unchanged and the error names it.
 func TestConfigCreateRefusesAnExistingFile(t *testing.T) {
 	home := newHome(t)
-	content := `{"deactivate": {"patterns": ["~/skills/*/SKILL.md"]}}`
+	content := "deactivate:\n  patterns:\n    - \"~/skills/*/SKILL.md\"\n"
 	writeConfig(t, home, content)
 
 	stdout, stderr, code := runCLI(t, "config", "create")
@@ -54,11 +54,11 @@ func TestConfigCreateRefusesAnExistingFile(t *testing.T) {
 		t.Errorf("stdout = %q, want empty", stdout)
 	}
 	if !strings.Contains(stderr, "already exists") ||
-		!strings.Contains(stderr, "~/.skill-deactivator.json") {
+		!strings.Contains(stderr, "~/.skill-deactivator.yaml") {
 		t.Errorf("stderr does not report the existing config:\n%s", stderr)
 	}
 
-	data, err := os.ReadFile(filepath.Join(home, ".skill-deactivator.json"))
+	data, err := os.ReadFile(filepath.Join(home, ".skill-deactivator.yaml"))
 	if err != nil {
 		t.Fatalf("read the config file: %v", err)
 	}

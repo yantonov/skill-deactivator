@@ -286,6 +286,6 @@ OPTIONS
   --follow    Keep printing new log lines (log).
   --all       Print the whole log, including the rotated file (log).
 
-The config path is always ~/.skill-deactivator.json. There is no --config flag.
+The config path is always ~/.skill-deactivator.yaml. There is no --config flag.
 `
 }

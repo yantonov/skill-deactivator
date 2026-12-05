@@ -85,13 +85,13 @@ func ConfigStatus(l config.Loaded) string {
 	if reason := invalidReason(l.Findings); reason != "" {
 		return fmt.Sprintf("(exists, %d bytes, invalid: %s)", l.Bytes, reason)
 	}
-	return fmt.Sprintf("(exists, %d bytes, valid JSON)", l.Bytes)
+	return fmt.Sprintf("(exists, %d bytes, valid YAML)", l.Bytes)
 }
 
-// HelpConfigStatus ends in `valid` rather than `valid JSON`: the help header is shorter than
+// HelpConfigStatus ends in `valid` rather than `valid YAML`: the help header is shorter than
 // the config show header.
 func HelpConfigStatus(l config.Loaded) string {
-	return strings.Replace(ConfigStatus(l), ", valid JSON)", ", valid)", 1)
+	return strings.Replace(ConfigStatus(l), ", valid YAML)", ", valid)", 1)
 }
 
 func LogStatus(exists bool, bytes int64) string {
@@ -216,7 +216,7 @@ func marker(source string) string {
 	return ""
 }
 
-// invalidReason reports the first failure, so a JSON parse error and an unknown key both make
+// invalidReason reports the first failure, so a YAML parse error and an unknown key both make
 // the file invalid.
 func invalidReason(findings []config.Finding) string {
 	for _, finding := range findings {

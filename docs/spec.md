@@ -100,7 +100,7 @@ in the skill file.
 | D2 | What happens when a skill leaves `deactivate.patterns`? | Nothing. The tool never opens the file again, so the line stays. It never deletes `disable-model-invocation`, because it cannot know why the path left the list. A deletion it cannot justify is worse than a line the user can delete. To delete the skill, name its directory in `remove`. |
 | D2b | Which spelling goes in the file? | The bare `true` only. See §3.1. Every other truthy spelling is rewritten to this one. |
 | D3 | In-place edit or whole-file rewrite? | Lines inside the frontmatter region only. Every other byte stays the same, including the end-of-line style and the BOM. |
-| D4 | Where does the config live, and in what format? | One file at one constant path, `~/.skill-deactivator.json`, on all three operating systems. The format is JSON. Neither is configurable: no `--config` flag, no YAML, no operating-system config directory, no `XDG_CONFIG_HOME`. |
+| D4 | Where does the config live, and in what format? | One file at one constant path, `~/.skill-deactivator.yaml`, on all three operating systems. The format is YAML, read with `gopkg.in/yaml.v3` in strict mode, so a file may carry `#` comments and an unknown key is still an error. Neither the path nor the format is configurable: no `--config` flag, no operating-system config directory, no `XDG_CONFIG_HOME`, and no second file name to fall back to (§5). |
 | D5 | File events or polling? | File events only. A rescan runs every 30 minutes as a safeguard for the case where the watcher is not working. It is not a second mechanism competing with the watcher. |
 | D6 | Keep a backup of each edited file? | No. The edit is one line and reversible. `--dry-run` shows the planned change without writing. |
 | D7 | Install an autostart entry? | No. No unit file, no plist, no scheduled task, and no command that writes one. |
@@ -113,7 +113,7 @@ in the skill file.
 
 ## 5. Config
 
-The config is one file at one constant path: `~/.skill-deactivator.json`. The same path
+The config is one file at one constant path: `~/.skill-deactivator.yaml`. The same path
 on Windows, Linux, and macOS, so one file moves between machines and lives in a dotfiles
 repository with no operating-system variant. `~` means the user home directory: `%USERPROFILE%` on
 Windows, `$HOME` on the other systems.
@@ -121,40 +121,47 @@ Windows, `$HOME` on the other systems.
 The path is not configurable and there is no `--config` flag. One file, one location, so
 there is never a question about which config a running daemon read.
 
-The format is JSON and is not configurable either. JSON has no ambiguity about `yes`, `on`,
-and `true`, and every editor parses it. The tool does not accept YAML, does not look at the
-file extension, and does not guess the format from the contents.
+The format is YAML and is not configurable either. YAML was chosen so the file can carry a
+`#` comment: a list of skill paths is the one place where a reader asks why a path is there,
+and a format without comments has no way to say it. The parser is `gopkg.in/yaml.v3`, the same
+library that reads the frontmatter, in strict mode: an unknown key is an error, and so is a
+duplicate key. The tool does not look at the file extension and does not guess the format from
+the contents.
 
-```json
-{
-  "deactivate": {
-    "patterns": [
-      "~/.claude/skills/foo-bar/SKILL.md",
-      "~/.agents/skills/foo-bar/SKILL.md"
-    ]
-  },
-  "remove": {
-    "patterns": [
-      "~/.claude/skills/foo-bar-old"
-    ]
-  },
-  "debounce": "250ms",
-  "rescan_interval": "30m"
-}
+```yaml
+# The skills the model may not pick on its own.
+deactivate:
+  patterns:
+    - "~/.claude/skills/foo-bar/SKILL.md"
+    - "~/.agents/skills/foo-bar/SKILL.md"
+
+# The skill directories to delete, with everything inside them.
+remove:
+  patterns:
+    - "~/.claude/skills/foo-bar-old"
+
+debounce: "250ms"
+rescan_interval: "30m"
 ```
 
 Field by field:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `deactivate.patterns` | array of strings | none | The files to keep in sync. A plain path and a glob are both accepted and equivalent in effect (see §6). `~` expands to the home directory. `*` matches one path segment, `**` matches zero or more. The user supplies this list, and a real one is usually plain paths (D13). The two paths above are an example, never an installed value. |
-| `remove.patterns` | array of strings | none | The skill directories to delete, with everything inside them. A plain path only: a wildcard, a brace, or a bracket is a config failure, because a mistyped glob would delete directories the user never read. A trailing separator is accepted and changes nothing. A directory is deleted only when it holds a `SKILL.md` (§7.5). |
+| `deactivate.patterns` | list of strings | none | The files to keep in sync. A plain path and a glob are both accepted and equivalent in effect (see §6). `~` expands to the home directory. `*` matches one path segment, `**` matches zero or more. The user supplies this list, and a real one is usually plain paths (D13). The two paths above are an example, never an installed value. |
+| `remove.patterns` | list of strings | none | The skill directories to delete, with everything inside them. A plain path only: a wildcard, a brace, or a bracket is a config failure, because a mistyped glob would delete directories the user never read. A trailing separator is accepted and changes nothing. A directory is deleted only when it holds a `SKILL.md` (§7.5). |
 | `debounce` | duration | `250ms` | The window that batches file events. |
 | `rescan_interval` | duration | `30m` | The interval between rescans. `0` turns the rescan off. The rescan is a safeguard, not a working path. It exists so that a watcher which is not working cannot leave the tool silently doing nothing (§9). |
 
 A duration is a string in Go duration syntax: `250ms`, `5m`, `1h`. The unit is always
 written, so it cannot be misread. Both duration keys are optional: a missing key takes the
 default, so the file above names the two blocks only.
+
+Every string is quoted, and the reason is YAML's own typing. An unquoted `true` is a boolean,
+an unquoted `~` is null, and a null list element disappears without a word: a list of three
+paths would load as two. The tool therefore reads the file in two steps, and the first is a
+node walk that refuses a list element or a duration that is not a string, naming the line. The
+result is that this format cannot silently change a pattern list.
 
 Rules:
 
@@ -170,12 +177,13 @@ Rules:
   and reports a warning. No command creates the config file except `smd config create`, which
   writes the default config of §11.3 and only when no file exists. `smd config validate`
   prints the same text for the user to paste.
-- The path is always `~/.skill-deactivator.json`. There is no search path, no
-  override flag, and no merge of several files.
+- The path is always `~/.skill-deactivator.yaml`. There is no search path, no second file
+  name, no override flag, and no merge of several files.
 - An unknown key is a config error, and the tool reports it as a `fail` finding. This
   catches a typo.
-- A block with no `patterns` key, or with a value that is not an array of strings, is a
-  config error.
+- A block with no `patterns` key, or with a value that is not a list of strings, is a
+  config error. So is a list element that is not a string: YAML would read an unquoted `~`
+  as null and drop it, and a dropped pattern is the failure a reader would never notice.
 - `deactivate.patterns` is the whole file decision. The tool disables a file it matches and
   never reads a file it does not match. `remove.patterns` is the whole deletion decision, and
   it names directories, not files.
@@ -200,14 +208,12 @@ Rules:
 A `deactivate.patterns` entry is a glob, so it can be `~/.agents/skills/*/SKILL.md`. In
 practice a real config is a short list of plain paths, and both forms share one code path:
 
-```json
-"deactivate": {
-  "patterns": [
-    "~/.claude/skills/kibana/SKILL.md",
-    "~/.agents/skills/kibana/SKILL.md",
-    "~/.agents/skills/foo-bar/SKILL.md"
-  ]
-}
+```yaml
+deactivate:
+  patterns:
+    - "~/.claude/skills/kibana/SKILL.md"
+    - "~/.agents/skills/kibana/SKILL.md"
+    - "~/.agents/skills/foo-bar/SKILL.md"
 ```
 
 A `remove.patterns` entry is not a glob. It is one path, and the tool resolves it with
@@ -631,7 +637,7 @@ smd help
 smd version
 ```
 
-There is no `--config` flag. The path is always `~/.skill-deactivator.json` (§5).
+There is no `--config` flag. The path is always `~/.skill-deactivator.yaml` (§5).
 
 ### 11.1 `smd config show`
 
@@ -641,7 +647,7 @@ tree, so it works when a pattern points at a directory that does not exist.
 
 ```
 $ smd config show
-CONFIG   ~/.skill-deactivator.json      (exists, 412 bytes, valid JSON)
+CONFIG   ~/.skill-deactivator.yaml      (exists, 412 bytes, valid YAML)
 LOG      ~/.local/state/skill-model-deactivator/smd.log   (23 KiB)
 
 deactivate        ~/.claude/skills/foo-bar/SKILL.md
@@ -665,13 +671,14 @@ a CI step. Each finding prints one line and the summary prints the exit code.
 
 | Finding | Reported as |
 |---|---|
-| The config file exists and is valid JSON | `fail` when the file does not parse, or holds an unknown key. The message names the closest known key. |
-| The config schema | `fail` when a block has no `patterns` key or a value that is not an array of strings, when both blocks name no pattern, when a removal entry has a wildcard or a backslash, when one path sits in both blocks, or when a duration does not parse. |
+| The config file exists and is valid YAML | `fail` when the file does not parse, or holds an unknown key. The message names the key and lists the valid ones, and does not guess which key was meant. |
+| The config schema | `fail` when a block has no `patterns` key or a value that is not a list of strings, when both blocks name no pattern, when a removal entry has a wildcard or a backslash, when one path sits in both blocks, or when a duration does not parse. |
+| A pattern or duration that YAML would coerce | `fail` when a list element or a duration is not a string: a null element would vanish from the list, and a bare number would not be a duration. The message names the line. |
 | The remove list | `warn` when a removal entry names a file rather than a directory, or when the block is empty. A directory that is already gone is not a finding. |
 | Pattern syntax | `fail` when a pattern has an unbalanced bracket or brace. |
 | A pattern with a backslash | `fail`, because the matcher reads a backslash as an escape and not as a separator (§6.1). The message shows the pattern with forward slashes. |
 | Each pattern yields files | `warn` when a pattern matches nothing, `fail` with `--strict`. |
-| A duration written as a bare number | `fail`, and the message shows the form to use: `"300"` becomes `"300ms"`. |
+| A duration written without a unit | `fail`, and the message shows the form to use: `"300"` becomes `"300ms"`. A duration written as a bare number, with no quotes, is refused as a non-string. |
 | Frontmatter parses | `warn` when a matched file has no frontmatter, or frontmatter that does not parse. |
 | A `name` key is missing | `warn` when a matched file has frontmatter but no `name`. |
 | Every pattern matches a file | `warn` when a pattern matches nothing, with the text `stale`. |
@@ -680,7 +687,7 @@ a CI step. Each finding prints one line and the summary prints the exit code.
 
 ```
 $ smd config validate
-config       ~/.skill-deactivator.json (exists, 412 bytes, valid JSON)
+config       ~/.skill-deactivator.yaml (exists, 412 bytes, valid YAML)
 deactivate   3 patterns, 78 files
 remove       2 patterns, 2 directories
 log          ~/.local/state/skill-model-deactivator/smd.log (23 KiB)
@@ -712,24 +719,27 @@ exists, it prints an example to paste and exits `1`.
 Bootstraps the config file. It writes the text below and nothing else: no state directory,
 no log, and no other file.
 
-```json
-{
-  "deactivate": {
-    "patterns": [
-      "~/.claude/skills/foo-bar/SKILL.md",
-      "~/.agents/skills/foo-bar/SKILL.md"
-    ]
-  },
-  "remove": {
-    "patterns": [
-      "~/.claude/skills/foo-bar-old"
-    ]
-  }
-}
+```yaml
+# Skill Model Deactivator.
+#
+# deactivate names the SKILL.md files to keep at disable-model-invocation: true.
+# remove names the skill directories to delete, each with everything inside it.
+# Either block may be left out, but together they must name at least one path.
+
+deactivate:
+  patterns:
+    - "~/.claude/skills/foo-bar/SKILL.md"
+    - "~/.agents/skills/foo-bar/SKILL.md"
+
+remove:
+  patterns:
+    - "~/.claude/skills/foo-bar-old"
 ```
 
 This is the same text `config validate` prints when the file is missing, so a user reads one
-config and not two. The deactivate patterns name two skills instead of a glob, so the file
+config and not two. The `#` lines are the reason the format is YAML: a path in this list asks
+for its own note, and the note lives next to it. The `#` lines are the reason the format is YAML: a path in this list asks
+for its own note, and the note lives next to it. The deactivate patterns name two skills instead of a glob, so the file
 never reads as "disable everything": `foo-bar` is a placeholder to replace with the skills of
 the machine. The removal entry names a directory that holds no `SKILL.md`, so a created file
 deletes nothing. `debounce` and `rescan_interval` are left out, because the defaults of §5
@@ -740,21 +750,22 @@ a `warn` (§5), so `config validate` exits 0 on a fresh machine before any skill
 
 ```
 $ smd config create
-created ~/.skill-deactivator.json
+created ~/.skill-deactivator.yaml
 
-{
-  "deactivate": {
-    "patterns": [
-      "~/.claude/skills/foo-bar/SKILL.md",
-      "~/.agents/skills/foo-bar/SKILL.md"
-    ]
-  },
-  "remove": {
-    "patterns": [
-      "~/.claude/skills/foo-bar-old"
-    ]
-  }
-}
+# Skill Model Deactivator.
+#
+# deactivate names the SKILL.md files to keep at disable-model-invocation: true.
+# remove names the skill directories to delete, each with everything inside it.
+# Either block may be left out, but together they must name at least one path.
+
+deactivate:
+  patterns:
+    - "~/.claude/skills/foo-bar/SKILL.md"
+    - "~/.agents/skills/foo-bar/SKILL.md"
+
+remove:
+  patterns:
+    - "~/.claude/skills/foo-bar-old"
 ```
 
 When the file already exists, the command writes nothing and prints one error line naming
@@ -780,7 +791,7 @@ running process, and no parse error can appear part-way through a run.
 
 `serve` exits `0` when it stops normally or when another instance already holds the lock, and
 `1` when the config cannot be read or cannot drive a pass: both lists empty, an unknown key, a
-wildcard removal entry, or a file that is not JSON all give one stderr line and exit `1`, for
+wildcard removal entry, or a file that is not YAML all give one stderr line and exit `1`, for
 every form including `--once` and `--dry-run`. A refused run takes no lock, because nothing is running. It
 writes one `ERROR` line with the reason to `<state dir>/smd.log`, creating the state directory
 and the log if they are missing: a failed bootstrap is the case where the reason matters most,
@@ -838,7 +849,7 @@ The two paths are the first thing a user needs and the hardest to guess, so they
 $ smd help
 smd - keep skill frontmatter in sync, and delete the skill directories you name
 
-CONFIG   ~/.skill-deactivator.json      (exists, 412 bytes, valid)
+CONFIG   ~/.skill-deactivator.yaml      (exists, 412 bytes, valid)
 LOG      ~/.local/state/skill-model-deactivator/smd.log   (23 KiB)
 
 The config holds two lists: deactivate names files to disable, remove names skill directories
@@ -862,7 +873,7 @@ OPTIONS
   --follow    Keep printing new log lines (log).
   --all       Print the whole log, including the rotated file (log).
 
-The config path is always ~/.skill-deactivator.json. There is no --config flag.
+The config path is always ~/.skill-deactivator.yaml. There is no --config flag.
 ```
 
 ## 12. Daemon lifecycle
@@ -969,8 +980,8 @@ Module: `go 1.22+`.
 |---|---|
 | `github.com/fsnotify/fsnotify` | file events on all three operating systems |
 | `github.com/bmatcuk/doublestar/v4` | `*` and `**` matching |
-| standard library `encoding/json` | the config |
-| `gopkg.in/yaml.v3` | frontmatter scalars only. The config is JSON, so the standard library handles it. |
+| standard library `encoding/json` | the `--json` output of `config show` and `config validate`, which is an interface and not the config |
+| `gopkg.in/yaml.v3` | the config file and the frontmatter scalars |
 
 Layout:
 
@@ -997,10 +1008,11 @@ Unit tests, table-driven:
 1. Frontmatter detection: no frontmatter, frontmatter only, a BOM, CRLF, `---` inside the
    body, frontmatter that never closes.
 2. Config load. Each case is one test:
-   - A valid `.json` file.
-   - A YAML file at the config path, which must fail with a message that names JSON.
+   - A valid file, and one holding `#` comments only.
+   - A tab for indentation, and an unterminated flow sequence: both fail with a message that
+     names YAML.
    - An unknown key, at the top level and inside a block.
-   - A block with no `patterns` key, and a value that is not an array of strings.
+   - A block with no `patterns` key, or a value that is not a list of strings.
    - Both blocks empty, and both blocks absent.
    - A removal entry with a wildcard, and one with a backslash.
    - One directory named in `deactivate` and in `remove`.
@@ -1137,10 +1149,10 @@ Manual acceptance steps, one run per operating system.
 
 | # | Test |
 |---|---|
-| A1 | With no config file, `smd config validate` prints the example config, the file count, and the resolved config path `~/.skill-deactivator.json`; `smd config show` prints `deactivate        (empty)` and `remove            (empty)`, because the example is never an installed value. `smd serve` on the same home exits 1 with one stderr line. |
-| A1b | A `.json` file is the only accepted format. A YAML file at the same path fails to parse, and the error names JSON as the expected format. |
+| A1 | With no config file, `smd config validate` prints the example config, the file count, and the resolved config path `~/.skill-deactivator.yaml`; `smd config show` prints `deactivate        (empty)` and `remove            (empty)`, because the example is never an installed value. `smd serve` on the same home exits 1 with one stderr line. |
+| A1b | A config with a `#` comment on its own line, one after a value, and one on the last line without a trailing newline loads with no finding. A list element written as a bare `~` is refused, and the message names its line. |
 | A1c | On Windows, `smd config validate` reports a non-zero file count. A count of zero is the separator bug from §6.1, and it is the first thing to look at on a new platform. |
-| A1d | With no config file, `smd config create` writes `~/.skill-deactivator.json` holding the two `foo-bar` patterns and no duration, creates no state directory, and exits 0. A second run exits 1, names the path, and leaves the file byte-identical. `smd config show` then reports `debounce` and `rescan_interval` as `(default)`. |
+| A1d | With no config file, `smd config create` writes `~/.skill-deactivator.yaml` holding the two `foo-bar` patterns and no duration, creates no state directory, and exits 0. A second run exits 1, names the path, and leaves the file byte-identical. `smd config show` then reports `debounce` and `rescan_interval` as `(default)`. |
 | A2 | `smd serve --once --dry-run` on a real skills tree prints only the planned changes, and the tree stays unchanged. |
 | A2b | With every matched skill already in the desired state, `smd serve --once` writes no bytes. File mtimes and directory mtimes are identical before and after, and no `.smd-tmp` file appears anywhere. |
 | A3 | `smd serve --once` adds `disable-model-invocation: true` to exactly the disabled skills, and the diff shows one added line per file. |
@@ -1201,7 +1213,7 @@ not reopen them.
   not configurable: no home directory, no filesystem root, nothing outside the home
   directory, and nothing that holds the config, the log, or the state directory.
 - **The config lives in memory for the life of the process.** `smd serve` parses
-  `~/.skill-deactivator.json` once at startup and holds the parsed values in memory. It
+  `~/.skill-deactivator.yaml` once at startup and holds the parsed values in memory. It
   never re-reads the file, so there is no reload path: no watcher on the file, no signal
   handler, no re-parse between passes. To apply an edited config, restart the daemon.
   `smd serve --once` is the fast path for one run with new values. This is also why a

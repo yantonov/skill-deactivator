@@ -81,7 +81,7 @@ func TestValidateLayout(t *testing.T) {
 			len(lines), printed)
 	}
 	for _, want := range []string{
-		"config       ~/.skill-deactivator.json (exists,",
+		"config       ~/.skill-deactivator.yaml (exists,",
 		"deactivate   2 patterns, 78 files",
 		"remove       0 patterns, 0 directories",
 		"log          ~/smd.log (missing)",

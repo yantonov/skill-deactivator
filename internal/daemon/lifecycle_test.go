@@ -34,7 +34,7 @@ func TestStartupNamesTheConfigTheLogAndTheRoots(t *testing.T) {
 
 	logger := &capture{}
 	Startup(logger,
-		filepath.Join(home, ".skill-deactivator.json"),
+		filepath.Join(home, ".skill-deactivator.yaml"),
 		filepath.Join(home, "state", "smd.log"),
 		[]string{filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills")})
 
@@ -54,7 +54,7 @@ func TestStartupNamesTheConfigTheLogAndTheRoots(t *testing.T) {
 			t.Errorf("field %d = %q, want %q", i, line.kv[i].Key, key)
 		}
 	}
-	if got, want := line.kv[0].Value, "~/.skill-deactivator.json"; got != want {
+	if got, want := line.kv[0].Value, "~/.skill-deactivator.yaml"; got != want {
 		t.Errorf("config = %q, want %q", got, want)
 	}
 	if got, want := line.kv[1].Value, "~/state/smd.log"; got != want {
@@ -68,7 +68,7 @@ func TestStartupNamesTheConfigTheLogAndTheRoots(t *testing.T) {
 // TestStartupWithoutRootsHasNoMessage: nothing prints a trailing fragment.
 func TestStartupWithoutRootsHasNoMessage(t *testing.T) {
 	logger := &capture{}
-	Startup(logger, "/a/config.json", "/a/state/smd.log", nil)
+	Startup(logger, "/a/config.yaml", "/a/state/smd.log", nil)
 
 	if len(logger.lines) != 1 {
 		t.Fatalf("lines = %d, want 1", len(logger.lines))
@@ -107,10 +107,10 @@ func TestPassStartCountsBothLists(t *testing.T) {
 func TestLifecycleLinesGoToTheSinkAndTheFile(t *testing.T) {
 	logger, dir, stdout := newSink(t)
 
-	Startup(logger, "/a/config.json", "/a/state/smd.log", []string{"/a/skills"})
+	Startup(logger, "/a/config.yaml", "/a/state/smd.log", []string{"/a/skills"})
 	PassStart(logger, 1, 0)
 
-	for _, want := range []string{"config=/a/config.json", "log=/a/state/smd.log",
+	for _, want := range []string{"config=/a/config.yaml", "log=/a/state/smd.log",
 		"deactivate=1 remove=0  reconcile started"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout is missing %q:\n%s", want, stdout.String())
@@ -223,13 +223,13 @@ func TestRefusedQuotesAReasonWithSpaces(t *testing.T) {
 func TestRefusedCreatesTheLogFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing", "state")
 
-	Refused(dir, "not valid JSON")
+	Refused(dir, "not valid YAML")
 
 	text := logText(t, dir, "smd.log")
 	if !strings.Contains(text, "refused to start") {
 		t.Errorf("the log is missing the refusal:\n%s", text)
 	}
-	if !strings.Contains(text, `reason="not valid JSON"`) {
+	if !strings.Contains(text, `reason="not valid YAML"`) {
 		t.Errorf("the log is missing the reason:\n%s", text)
 	}
 }
